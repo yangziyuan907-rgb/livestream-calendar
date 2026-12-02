@@ -427,7 +427,10 @@
         const isCh = !isNurture && s.ch_refund_alert === "yellow";
         refundDot = `<span class="dot warn">🟡 ${isCh ? "视" : "MK"}退${fmtPct(isCh ? s.ch_refund_rate : s.mk_refund_rate)}</span>`;
       }
-      const tailDot = (s.tail_order_count || 0) > 0 ? `<span class="dot on">尾款${s.tail_order_count}</span>` : "";
+      const tailDot =
+        (s.mk_tail_gmv || 0) > 0 || (s.tail_order_count || 0) > 0
+          ? `<span class="dot on">尾款${s.tail_order_count || 0}单${(s.mk_tail_gmv || 0) > 0 ? "/¥" + Math.round(s.mk_tail_gmv).toLocaleString() : ""}</span>`
+          : "";
 
       const dayBadge = isToday
         ? `<span class="tag tag-today">今天</span>`
@@ -627,14 +630,15 @@
     const effTailRate = storedTailRate > 0 ? storedTailRate : depOrders > 0 && tailOrders > 0 ? tailOrders / depOrders : 0;
     const campOrders = Number(s.camp_tail_orders || 0);
     const campGmv = Number(s.camp_tail_gmv || 0);
-    const liveSumGmv = (isNurture ? 0 : Number(ch.gmv || 0)) + Number(mk.direct_gmv || 0) + Number(mk.tail_gmv || 0) + campGmv;
+    const tailGmvVal = Number(mk.tail_gmv || 0);
+    const liveSumGmv = (isNurture ? 0 : Number(ch.gmv || 0)) + Number(mk.direct_gmv || 0) + tailGmvVal + campGmv;
     const effTotalGmv = Number(s.total_conv_gmv || 0) > 0 ? Number(s.total_conv_gmv) : liveSumGmv;
     if ($("proConvGrid")) {
       $("proConvGrid").innerHTML = [
         statCell("尾款量(单)", tailOrders),
+        statCell("尾款流水", `¥${tailGmvVal.toLocaleString("zh-CN", { maximumFractionDigits: 0 })}`),
         statCell("尾款转化率", effTailRate > 0 ? (effTailRate * 100).toFixed(1) + "%" : "-"),
-        statCell("训练营长尾单", campOrders),
-        statCell("训练营长尾流水", `¥${campGmv.toLocaleString("zh-CN", { maximumFractionDigits: 0 })}`),
+        statCell("训练营长尾", `${campOrders}单 / ¥${campGmv.toLocaleString("zh-CN", { maximumFractionDigits: 0 })}`),
         statCell("顾问添加数", s.advisor_adds || 0),
         statCell("转化流水合计", `¥${effTotalGmv.toLocaleString("zh-CN", { maximumFractionDigits: 0 })}`),
       ].join("");
@@ -886,7 +890,7 @@
     const bySpk = {};
     const byTopic = {};
     const alerts = [];
-    let grandGmv = 0, grandTail = 0, grandCamp = 0;
+    let grandGmv = 0, grandTailGmv = 0, grandCampGmv = 0, grandTail = 0, grandCamp = 0;
 
     sessions.forEach((s) => {
       const isN = s.business_line === "nurture";
@@ -895,11 +899,15 @@
       const orders = isN ? Number(s.mk_orders || 0) : Number(s.mk_orders || 0) + Number(s.ch_orders || 0);
       const tailO = Number(s.tail_order_count || 0);
       const campO = Number(s.camp_tail_orders || 0);
+      const tailG = Number(s.mk_tail_gmv || 0);
+      const campG = Number(s.camp_tail_gmv || 0);
       const gmv = effectiveGmvOf(s);
       const refunds = isN ? Number(s.mk_refunds || 0) : Number(s.mk_refunds || 0) + Number(s.ch_refunds || 0);
       const fin = parsePct(s.mk_finish_rate) || parsePct(s.mk_overall_finish_rate);
       const discuss = Number(s.mk_discuss || 0);
       grandGmv += gmv;
+      grandTailGmv += tailG;
+      grandCampGmv += campG;
       grandTail += tailO;
       grandCamp += campO;
 
@@ -917,7 +925,7 @@
       let spk = String(s.speaker || "").trim();
       if (!spk || /^\d+(?:\.\d+)?$/.test(spk)) spk = "未标注讲师";
       if (!bySpk[spk]) {
-        bySpk[spk] = { speaker: spk, sessions: 0, with_transcript: 0, total_watch: 0, max_online_peak: 0, avg_online_sum: 0, fins: [], total_orders: 0, total_tail_orders: 0, total_gmv: 0, total_refunds: 0, products: new Set() };
+        bySpk[spk] = { speaker: spk, sessions: 0, with_transcript: 0, total_watch: 0, max_online_peak: 0, avg_online_sum: 0, fins: [], total_orders: 0, total_tail_orders: 0, total_tail_gmv: 0, total_gmv: 0, total_refunds: 0, products: new Set() };
       }
       const sp = bySpk[spk];
       sp.sessions += 1;
@@ -928,6 +936,7 @@
       if (fin > 0) sp.fins.push(fin);
       sp.total_orders += orders;
       sp.total_tail_orders += tailO;
+      sp.total_tail_gmv += tailG;
       sp.total_gmv += gmv;
       sp.total_refunds += refunds;
       if (s.product_names) String(s.product_names).split(" | ").forEach((p) => p.trim() && sp.products.add(p.trim().slice(0, 30)));
@@ -978,14 +987,14 @@
     $("analyticsKpiGrid").innerHTML = `
       <div class="kpi-box"><div class="kpi-label">统计场次总数</div><div class="kpi-val">${sessions.length}</div></div>
       <div class="kpi-box"><div class="kpi-label">真实转化流水合计</div><div class="kpi-val">¥${grandGmv.toLocaleString("zh-CN", { maximumFractionDigits: 0 })}</div></div>
-      <div class="kpi-box"><div class="kpi-label">尾款 / 训练营长尾</div><div class="kpi-val">${grandTail} / ${grandCamp}单</div></div>
+      <div class="kpi-box"><div class="kpi-label">尾款流水 / 训练营长尾</div><div class="kpi-val" style="font-size:16px;">¥${grandTailGmv.toLocaleString("zh-CN", { maximumFractionDigits: 0 })} / ¥${grandCampGmv.toLocaleString("zh-CN", { maximumFractionDigits: 0 })}</div></div>
       <div class="kpi-box ${alerts.length ? "kpi-danger" : ""}"><div class="kpi-label">退单率红黄灯预警</div><div class="kpi-val">${alerts.length}</div></div>
     `;
 
     $("anPane-speakers").innerHTML = spks.length
-      ? `<table class="data-table"><thead><tr><th>讲师</th><th>场次</th><th>有逐字稿</th><th>均场观</th><th>均最高在线</th><th>峰值在线</th><th>均完看率</th><th>总订金单</th><th>尾款量</th><th>真实流水(¥)</th><th>总退款</th><th>常带商品（品）</th></tr></thead><tbody>${spks
+      ? `<table class="data-table"><thead><tr><th>讲师</th><th>场次</th><th>均场观</th><th>峰值在线</th><th>均完看率</th><th>订金单</th><th>尾款量</th><th>尾款流水(¥)</th><th>真实流水(¥)</th><th>总退款</th><th>常带商品（品）</th></tr></thead><tbody>${spks
           .map(
-            (r) => `<tr><td><strong>${esc(r.speaker)}</strong></td><td>${r.sessions}</td><td>${r.with_transcript}</td><td>${r.avg_watch}</td><td>${r.avg_max_online}</td><td><strong>${r.max_online_peak}</strong></td><td>${r.avg_finish_rate ? r.avg_finish_rate + "%" : "-"}</td><td>${r.total_orders}</td><td>${r.total_tail_orders || 0}</td><td><strong>¥${Number(r.total_gmv || 0).toLocaleString("zh-CN", { maximumFractionDigits: 0 })}</strong></td><td>${r.total_refunds > 0 ? `<span class="tag tag-red">${r.total_refunds}</span>` : "0"}</td><td class="muted">${esc((r.products || []).join(" / ") || "-")}</td></tr>`
+            (r) => `<tr><td><strong>${esc(r.speaker)}</strong></td><td>${r.sessions}</td><td>${r.avg_watch}</td><td><strong>${r.max_online_peak}</strong></td><td>${r.avg_finish_rate ? r.avg_finish_rate + "%" : "-"}</td><td>${r.total_orders}</td><td>${r.total_tail_orders || 0}</td><td>¥${Number(r.total_tail_gmv || 0).toLocaleString("zh-CN", { maximumFractionDigits: 0 })}</td><td><strong>¥${Number(r.total_gmv || 0).toLocaleString("zh-CN", { maximumFractionDigits: 0 })}</strong></td><td>${r.total_refunds > 0 ? `<span class="tag tag-red">${r.total_refunds}</span>` : "0"}</td><td class="muted">${esc((r.products || []).join(" / ") || "-")}</td></tr>`
           )
           .join("")}</tbody></table>`
       : `<div class="muted" style="padding:18px;">当前筛选范围内暂无讲师对比数据。</div>`;
@@ -1030,7 +1039,7 @@
       ["nurture_observation", "咨询观摩"],
       ["platform_live", "平台直播"],
     ];
-    const mkB = (k, lbl) => ({ key: k, label: lbl, sessions: 0, aired_sessions: 0, ch_watch: 0, mk_watch: 0, total_watch: 0, durNum: 0, durDen: 0, fins: [], deposit_orders: 0, tail_orders: 0, camp_tail_orders: 0, camp_tail_gmv: 0, refund_count: 0, total_conv_gmv: 0 });
+    const mkB = (k, lbl) => ({ key: k, label: lbl, sessions: 0, aired_sessions: 0, ch_watch: 0, mk_watch: 0, total_watch: 0, durNum: 0, durDen: 0, fins: [], deposit_orders: 0, tail_orders: 0, tail_gmv: 0, camp_tail_orders: 0, camp_tail_gmv: 0, refund_count: 0, total_conv_gmv: 0 });
     const buckets = {};
     order.forEach(([k, lbl]) => (buckets[k] = mkB(k, lbl)));
     const grand = mkB("total", "全业务线合计");
@@ -1043,7 +1052,8 @@
       const isN = s.business_line === "nurture";
       const chW = isN ? 0 : Number(s.ch_watch || 0), mkW = Number(s.mk_watch || 0), totW = chW + mkW;
       const depO = (isN ? 0 : Number(s.ch_orders || 0)) + Number(s.mk_orders || 0);
-      const tailO = Number(s.tail_order_count || 0), campO = Number(s.camp_tail_orders || 0), campG = Number(s.camp_tail_gmv || 0);
+      const tailO = Number(s.tail_order_count || 0), tailG = Number(s.mk_tail_gmv || 0);
+      const campO = Number(s.camp_tail_orders || 0), campG = Number(s.camp_tail_gmv || 0);
       const refC = (isN ? 0 : Number(s.ch_refunds || 0)) + Number(s.mk_refunds || 0);
       const totG = effectiveGmvOf(s);
       const aired = sessionHasData(s) || totG > 0;
@@ -1051,7 +1061,7 @@
       const mkSec = Number(s.mk_avg_watch_sec || 0) || parseDurSec(s.mk_avg_watch);
       const fin = parsePct(s.mk_finish_rate) || parsePct(s.mk_overall_finish_rate);
 
-      items.push({ id: s.id, date_str: s.date_str || "", start_time: s.start_time || "", bucket: blbl, speaker: s.speaker || "", title: s.title || "", total_watch: totW, deposit_orders: depO, tail_orders: tailO, refund_count: refC, total_conv_gmv: totG });
+      items.push({ id: s.id, date_str: s.date_str || "", start_time: s.start_time || "", bucket: blbl, speaker: s.speaker || "", title: s.title || "", total_watch: totW, deposit_orders: depO, tail_orders: tailO, tail_gmv: tailG, camp_tail_orders: campO, camp_tail_gmv: campG, refund_count: refC, total_conv_gmv: totG });
       if (s.refund_reason) refundNotes.push(`- \`${s.date_str}\` **${s.title}**（退${refC}单）：${s.refund_reason}`);
 
       [buckets[bk], grand].forEach((b) => {
@@ -1061,7 +1071,7 @@
         if (chSec > 0) { const w = chW > 0 ? chW : 1; b.durNum += chSec * w; b.durDen += w; }
         if (mkSec > 0) { const w = mkW > 0 ? mkW : 1; b.durNum += mkSec * w; b.durDen += w; }
         if (fin > 0) b.fins.push(fin);
-        b.deposit_orders += depO; b.tail_orders += tailO; b.camp_tail_orders += campO; b.camp_tail_gmv += campG;
+        b.deposit_orders += depO; b.tail_orders += tailO; b.tail_gmv += tailG; b.camp_tail_orders += campO; b.camp_tail_gmv += campG;
         b.refund_count += refC; b.total_conv_gmv += totG;
       });
     });
@@ -1082,21 +1092,25 @@
       "",
       `- **统计范围**：${monthLbl} ｜ 主持人：${hostLbl} ｜ 共 **${tot.sessions} 场**（已播有数据 ${tot.aired_sessions} 场）`,
       `- **总观看人次**：**${tot.total_watch.toLocaleString()}**（视频号 ${tot.ch_watch.toLocaleString()} + MK APP ${tot.mk_watch.toLocaleString()}） ｜ **加权人均停留**：${tot.avg_watch_text} ｜ **平均完看率**：${tot.avg_finish_rate ? tot.avg_finish_rate + "%" : "-"}`,
-      `- **核心转化与流水**：直播订金/当场单 **${tot.deposit_orders} 单** ｜ 尾款 **${tot.tail_orders} 单**（尾款率 ${(tot.tail_conv_rate * 100).toFixed(1)}%） ｜ 训练营长尾 **${tot.camp_tail_orders} 单** ｜ 退单 **${tot.refund_count} 单** ｜ **真实转化流水合计：¥${Math.round(tot.total_conv_gmv).toLocaleString()}**`,
+      `- **核心转化与流水**：直播订金/当场单 **${tot.deposit_orders} 单** ｜ 尾款 **${tot.tail_orders} 单 / ¥${Math.round(tot.tail_gmv).toLocaleString()}**（尾款率 ${(tot.tail_conv_rate * 100).toFixed(1)}%） ｜ 训练营长尾 **${tot.camp_tail_orders} 单 / ¥${Math.round(tot.camp_tail_gmv).toLocaleString()}** ｜ 退单 **${tot.refund_count} 单** ｜ **真实转化流水合计：¥${Math.round(tot.total_conv_gmv).toLocaleString()}**`,
       "",
       "### 一、分业务线核心指标汇总",
-      "| 业务线 | 场次(已播) | 总观看(视+MK) | 人均停留 | 完看率 | 订金/当场单 | 尾款量(转化率) | 训练营长尾 | 退单 | 真实转化流水 |",
-      "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+      "| 业务线 | 场次(已播) | 总观看(视+MK) | 人均停留 | 完看率 | 订金/当场单 | 尾款量(转化率) | 尾款流水 | 训练营长尾 | 退单 | 真实转化流水 |",
+      "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
       ...[...bucketRows, tot].map((r) => {
         const nm = r.key === "total" ? `**${r.label}**` : r.label;
         const tailS = r.tail_orders ? `${r.tail_orders}单 (${(r.tail_conv_rate * 100).toFixed(1)}%)` : "0";
         const campS = r.camp_tail_orders || r.camp_tail_gmv ? `${r.camp_tail_orders}单 / ¥${Math.round(r.camp_tail_gmv).toLocaleString()}` : "-";
-        return `| ${nm} | ${r.sessions}(${r.aired_sessions}) | ${r.total_watch.toLocaleString()} (${r.ch_watch.toLocaleString()}+${r.mk_watch.toLocaleString()}) | ${r.avg_watch_text} | ${r.avg_finish_rate ? r.avg_finish_rate + "%" : "-"} | ${r.deposit_orders} | ${tailS} | ${campS} | ${r.refund_count} | ¥${Math.round(r.total_conv_gmv).toLocaleString()} |`;
+        return `| ${nm} | ${r.sessions}(${r.aired_sessions}) | ${r.total_watch.toLocaleString()} (${r.ch_watch.toLocaleString()}+${r.mk_watch.toLocaleString()}) | ${r.avg_watch_text} | ${r.avg_finish_rate ? r.avg_finish_rate + "%" : "-"} | ${r.deposit_orders} | ${tailS} | ¥${Math.round(r.tail_gmv).toLocaleString()} | ${campS} | ${r.refund_count} | ¥${Math.round(r.total_conv_gmv).toLocaleString()} |`;
       }),
     ];
     if (items.length) {
-      mdLines.push("", "### 二、场次明细清单", "| 日期 | 业务线 | 讲师 | 主题 | 总观看 | 订金/当场单 | 尾款 | 退单 | 转化流水 |", "|---|---|---|---|---:|---:|---:|---:|---:|");
-      items.forEach((it) => mdLines.push(`| ${it.date_str} ${it.start_time} | ${it.bucket} | ${it.speaker || "-"} | ${it.title} | ${it.total_watch.toLocaleString()} | ${it.deposit_orders} | ${it.tail_orders} | ${it.refund_count} | ¥${Math.round(it.total_conv_gmv).toLocaleString()} |`));
+      mdLines.push("", "### 二、场次明细清单", "| 日期 | 业务线 | 讲师 | 主题 | 总观看 | 订金/当场单 | 尾款(单/¥) | 长尾(单/¥) | 退单 | 转化流水 |", "|---|---|---|---|---:|---:|---:|---:|---:|---:|");
+      items.forEach((it) => {
+        const tS = it.tail_orders || it.tail_gmv ? `${it.tail_orders}单/¥${Math.round(it.tail_gmv).toLocaleString()}` : "0";
+        const cS = it.camp_tail_orders || it.camp_tail_gmv ? `${it.camp_tail_orders}单/¥${Math.round(it.camp_tail_gmv).toLocaleString()}` : "-";
+        mdLines.push(`| ${it.date_str} ${it.start_time} | ${it.bucket} | ${it.speaker || "-"} | ${it.title} | ${it.total_watch.toLocaleString()} | ${it.deposit_orders} | ${tS} | ${cS} | ${it.refund_count} | ¥${Math.round(it.total_conv_gmv).toLocaleString()} |`);
+      });
     }
     if (refundNotes.length) mdLines.push("", "### 三、退费原因与异常备注", ...refundNotes);
     const mdText = mdLines.join("\n");
@@ -1114,25 +1128,25 @@
       <div class="monthly-kpi-grid">
         <div class="kpi-box"><div class="kpi-label">场次(已播)</div><div class="kpi-val">${tot.sessions} <span style="font-size:12px;color:#64748b;">(${tot.aired_sessions})</span></div></div>
         <div class="kpi-box"><div class="kpi-label">总观看人次</div><div class="kpi-val">${tot.total_watch.toLocaleString()}</div></div>
-        <div class="kpi-box"><div class="kpi-label">加权人均停留</div><div class="kpi-val" style="font-size:17px;">${esc(tot.avg_watch_text)}</div></div>
-        <div class="kpi-box"><div class="kpi-label">平均完看率</div><div class="kpi-val">${tot.avg_finish_rate ? tot.avg_finish_rate + "%" : "-"}</div></div>
-        <div class="kpi-box"><div class="kpi-label">订金 / 尾款 / 退单</div><div class="kpi-val" style="font-size:16px;">${tot.deposit_orders} / ${tot.tail_orders} / <span style="color:#dc2626;">${tot.refund_count}</span></div></div>
-        <div class="kpi-box"><div class="kpi-label">真实转化流水</div><div class="kpi-val" style="color:#059669;">¥${Math.round(tot.total_conv_gmv).toLocaleString()}</div></div>
+        <div class="kpi-box"><div class="kpi-label">加权停留 / 完看率</div><div class="kpi-val" style="font-size:15px;">${esc(tot.avg_watch_text)} / ${tot.avg_finish_rate ? tot.avg_finish_rate + "%" : "-"}</div></div>
+        <div class="kpi-box"><div class="kpi-label">尾款单 / 尾款流水</div><div class="kpi-val" style="font-size:16px;">${tot.tail_orders}单 / ¥${Math.round(tot.tail_gmv).toLocaleString()}</div></div>
+        <div class="kpi-box"><div class="kpi-label">长尾流水 / 退单</div><div class="kpi-val" style="font-size:16px;">¥${Math.round(tot.camp_tail_gmv).toLocaleString()} / <span style="color:#dc2626;">${tot.refund_count}退</span></div></div>
+        <div class="kpi-box"><div class="kpi-label">真实转化流水合计</div><div class="kpi-val" style="color:#059669;">¥${Math.round(tot.total_conv_gmv).toLocaleString()}</div></div>
       </div>
       <div class="table-wrap" style="margin-bottom:12px;">
         <table class="data-table">
-          <thead><tr><th>业务线</th><th>场次(已播)</th><th>总观看(视频号+MK)</th><th>人均停留</th><th>完看率</th><th>订金/当场单</th><th>尾款量(转化率)</th><th>训练营长尾</th><th>退单</th><th>真实转化流水</th></tr></thead>
+          <thead><tr><th>业务线</th><th>场次(已播)</th><th>总观看(视频号+MK)</th><th>人均停留</th><th>完看率</th><th>订金/当场单</th><th>尾款量(率)</th><th>尾款流水</th><th>训练营长尾</th><th>退单</th><th>真实转化流水</th></tr></thead>
           <tbody>${[...bucketRows, tot].map((r) => {
             const st = r.key === "total" ? ' style="background:#f8fafc;font-weight:700;"' : "";
             const tailTxt = r.tail_orders ? `${r.tail_orders}单 (${(r.tail_conv_rate * 100).toFixed(1)}%)` : "0";
             const campTxt = r.camp_tail_orders || r.camp_tail_gmv ? `${r.camp_tail_orders}单 / ¥${Math.round(r.camp_tail_gmv).toLocaleString()}` : "-";
-            return `<tr${st}><td>${esc(r.label)}</td><td>${r.sessions} (${r.aired_sessions})</td><td><strong>${r.total_watch.toLocaleString()}</strong> <span class="muted">(${r.ch_watch.toLocaleString()}+${r.mk_watch.toLocaleString()})</span></td><td>${esc(r.avg_watch_text)}</td><td>${r.avg_finish_rate ? r.avg_finish_rate + "%" : "-"}</td><td>${r.deposit_orders}</td><td>${tailTxt}</td><td>${campTxt}</td><td>${r.refund_count > 0 ? `<span class="tag tag-red">${r.refund_count}</span>` : "0"}</td><td><strong>¥${Math.round(r.total_conv_gmv).toLocaleString()}</strong></td></tr>`;
+            return `<tr${st}><td>${esc(r.label)}</td><td>${r.sessions} (${r.aired_sessions})</td><td><strong>${r.total_watch.toLocaleString()}</strong> <span class="muted">(${r.ch_watch.toLocaleString()}+${r.mk_watch.toLocaleString()})</span></td><td>${esc(r.avg_watch_text)}</td><td>${r.avg_finish_rate ? r.avg_finish_rate + "%" : "-"}</td><td>${r.deposit_orders}</td><td>${tailTxt}</td><td><strong>¥${Math.round(r.tail_gmv).toLocaleString()}</strong></td><td>${campTxt}</td><td>${r.refund_count > 0 ? `<span class="tag tag-red">${r.refund_count}</span>` : "0"}</td><td><strong style="color:#059669;">¥${Math.round(r.total_conv_gmv).toLocaleString()}</strong></td></tr>`;
           }).join("")}</tbody>
         </table>
       </div>
       <h4 style="margin:8px 0 6px;font-size:13px;">场次明细（共 ${items.length} 场 · 点击行直接跳转）</h4>
       <div class="table-wrap" style="max-height:220px;overflow-y:auto;margin-bottom:12px;">
-        ${items.length ? `<table class="data-table"><thead><tr><th>日期</th><th>业务线</th><th>讲师</th><th>主题</th><th>总观看</th><th>订金单</th><th>尾款</th><th>退单</th><th>转化流水</th></tr></thead><tbody>${items.map((it) => `<tr class="clickable-row" data-jump-sid="${it.id}"><td>${esc(it.date_str)} ${esc(it.start_time)}</td><td>${esc(it.bucket)}</td><td>${esc(it.speaker || "-")}</td><td>${esc(it.title)}</td><td>${it.total_watch.toLocaleString()}</td><td>${it.deposit_orders}</td><td>${it.tail_orders}</td><td>${it.refund_count}</td><td>¥${Math.round(it.total_conv_gmv).toLocaleString()}</td></tr>`).join("")}</tbody></table>` : `<div class="muted" style="padding:12px;">暂无场次。</div>`}
+        ${items.length ? `<table class="data-table"><thead><tr><th>日期</th><th>业务线</th><th>讲师</th><th>主题</th><th>总观看</th><th>订金单</th><th>尾款(单/¥)</th><th>长尾(单/¥)</th><th>退单</th><th>转化流水</th></tr></thead><tbody>${items.map((it) => `<tr class="clickable-row" data-jump-sid="${it.id}"><td>${esc(it.date_str)} ${esc(it.start_time)}</td><td>${esc(it.bucket)}</td><td>${esc(it.speaker || "-")}</td><td>${esc(it.title)}</td><td>${it.total_watch.toLocaleString()}</td><td>${it.deposit_orders}</td><td>${it.tail_orders || it.tail_gmv ? `${it.tail_orders}单 / ¥${Math.round(it.tail_gmv).toLocaleString()}` : "0"}</td><td>${it.camp_tail_orders || it.camp_tail_gmv ? `${it.camp_tail_orders}单 / ¥${Math.round(it.camp_tail_gmv).toLocaleString()}` : "-"}</td><td>${it.refund_count}</td><td><strong>¥${Math.round(it.total_conv_gmv).toLocaleString()}</strong></td></tr>`).join("")}</tbody></table>` : `<div class="muted" style="padding:12px;">暂无场次。</div>`}
       </div>
       <details><summary style="cursor:pointer;font-weight:600;font-size:12px;color:#334155;margin-bottom:6px;">预览 Markdown 原文</summary><pre class="markdown-box" style="max-height:240px;">${esc(mdText)}</pre></details>
     `;
