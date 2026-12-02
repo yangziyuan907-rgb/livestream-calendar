@@ -581,11 +581,20 @@
     ].join("");
     const mkCvr = mk.watch_count > 0 ? (((mk.order_count || 0) / mk.watch_count) * 100).toFixed(2) + "%" : "-";
     const mkLiveOrders = (full.orders || []).filter((o) => o.platform === "mk" && !o.is_refund);
-    const spilloverCount = mkLiveOrders.filter((o) => String(o.channel_name || "").includes("同品直播归因")).length;
+    const spilloverCount = Number(
+      mk.popup_spillover_order_count ??
+        mkLiveOrders.filter((o) => /同品直播归因|付款订单补漏/.test(String(o.channel_name || ""))).length
+    );
+    const reportedMkOrd = Number(mk.reported_order_count ?? mk.order_count ?? 0);
+    const recDelta = Number(mk.reconciled_delta || 0);
     const attributedHtml = mkLiveOrders.length
-      ? `<span>直播窗实测归因：<strong>${mkLiveOrders.length} 单</strong>${
-          spilloverCount > 0 ? ` <span class="tag tag-spillover">含同品溢出 ${spilloverCount} 单</span>` : ""
+      ? `<span>付款订单核对：<strong>${mkLiveOrders.length} 单 / ¥${Number(mk.reconciled_direct_gmv || 0).toFixed(0)}</strong>${
+          recDelta > 0 ? ` <span class="tag tag-green">补漏 +${recDelta} 单（原报 ${reportedMkOrd} 单）</span>` : ""
+        }${
+          spilloverCount > 0 ? ` <span class="tag tag-spillover">含弹窗/非直播渠道 ${spilloverCount} 单</span>` : ""
         }</span>`
+      : recDelta > 0
+      ? `<span class="tag tag-green">已按购物袋明细校正（原报 ${reportedMkOrd} 单 → ${mk.order_count || 0} 单）</span>`
       : "";
     $("mkCalcBar").innerHTML = `
       <span>APP 转化率：<strong>${mkCvr}</strong></span>
@@ -609,7 +618,12 @@
     $("productsTableBody").innerHTML = prods.length
       ? prods
           .map((p) => {
-            const platTag = p.platform === "mk" ? `<span class="tag tag-green">MK APP</span>` : `<span class="tag tag-blue">视频号</span>`;
+            const isLiveGoods = p.platform === "mk" && String(p.shop_name || "").includes("直播带货");
+            const platTag = isLiveGoods
+              ? `<span class="tag tag-green">MK 直播带货</span>`
+              : p.platform === "mk"
+              ? `<span class="tag tag-green">MK APP</span>`
+              : `<span class="tag tag-blue">视频号</span>`;
             return `<tr>
               <td>${platTag}</td>
               <td><strong>${esc(p.spu_name)}</strong>${p.shop_name ? `<div class="muted">${esc(p.shop_name)}</div>` : ""}</td>
