@@ -59,8 +59,9 @@
         </div>
       </div>
       <div class="top-actions">
-        <button id="btnAnalytics" class="btn btn-accent">📊 跨场次对比看板</button>
-        <a href="../" class="btn btn-outline" style="text-decoration:none;">📅 直播排期日历</a>
+        <button id="btnAnalytics" class="btn btn-accent">📊 对比看板</button>
+        <button id="btnMonthlySummary" class="btn btn-outline" style="background:rgba(37,99,235,0.28);border-color:rgba(96,165,250,0.55);">📝 月度复盘</button>
+        <a href="../" class="btn btn-outline" style="text-decoration:none;">📅 排期日历</a>
         <button id="btnReloadData" class="btn btn-outline" title="拉取最新发布的加密复盘包">🔄 刷新</button>
         <button id="btnLogout" class="btn btn-ghost" title="退出登录并清除本机记住的密码">退出</button>
       </div>
@@ -77,13 +78,22 @@
           <button class="tab-pill" data-bline="nurture">督导/观摩</button>
         </div>
         <div class="search-box">
-          <input id="searchInput" type="search" placeholder="搜索老师 / 主题 / 商品(品) / MK直播ID..." />
+          <input id="searchInput" type="search" placeholder="搜索老师 / 主持人 / 主题 / 商品 / MK ID..." />
+          <div class="sidebar-filter-row">
+            <select id="monthFilter" title="按月份筛选（默认近两月以提速）">
+              <option value="__recent__">📅 近两月（本月+上月）</option>
+            </select>
+            <select id="hostFilter" title="按主持人筛选（艾琳已并入陈琳）">
+              <option value="">🎤 全部主持人</option>
+            </select>
+          </div>
           <div class="sidebar-quickbar">
             <button id="btnJumpToday" class="btn btn-outline btn-xs">📍 回到今天</button>
             <label class="inline-check" style="margin:0;font-size:11px;cursor:pointer;">
               <input type="checkbox" id="chkOnlyLiveData" /> 仅看已播/有数据
             </label>
           </div>
+          <div id="sessionCountHint" class="sidebar-count-hint"></div>
         </div>
         <div id="sessionList" class="session-list">
           <div class="empty-hint">加载中...</div>
@@ -136,6 +146,14 @@
                 <div class="calc-bar" id="mkCalcBar"></div>
                 <div class="nurture-strip" id="mkNurtureStrip"></div>
               </div>
+            </div>
+
+            <div class="card" id="proConversionCard">
+              <div class="card-head">
+                <h3>专业课核心转化归因 <span class="tag tag-amber">尾款 / 训练营长尾 / 真实流水 / 退费原因</span></h3>
+              </div>
+              <div id="proConvGrid" class="stat-grid-6"></div>
+              <div class="calc-bar" id="proConvCalcBar"></div>
             </div>
 
             <div class="card">
@@ -249,22 +267,30 @@
         <button class="close-btn" data-close="modalAnalytics">×</button>
       </div>
       <div class="modal-body">
-        <div class="inline-group" style="margin-bottom:12px;flex-wrap:wrap;" id="analyticsBlineFilters">
-          <button class="btn btn-outline btn-xs an-filter active" data-bline="">全部有效场次</button>
-          <button class="btn btn-outline btn-xs an-filter" data-bline="nurture">大咖督导 / 咨询观摩</button>
-          <button class="btn btn-outline btn-xs an-filter" data-bline="pro_course">专业课 / 训练营</button>
-          <button class="btn btn-outline btn-xs an-filter" data-bline="group_supervision">团督</button>
-          <button class="btn btn-outline btn-xs an-filter" data-bline="platform_live">平台直播</button>
+        <div class="analytics-filter-bar">
+          <div class="inline-group" style="flex-wrap:wrap;" id="analyticsBlineFilters">
+            <button class="btn btn-outline btn-xs an-filter active" data-bline="">全部有效场次</button>
+            <button class="btn btn-outline btn-xs an-filter" data-bline="nurture">大咖督导 / 咨询观摩</button>
+            <button class="btn btn-outline btn-xs an-filter" data-bline="pro_course">专业课 / 训练营</button>
+            <button class="btn btn-outline btn-xs an-filter" data-bline="group_supervision">团督</button>
+            <button class="btn btn-outline btn-xs an-filter" data-bline="platform_live">平台直播</button>
+          </div>
+          <div class="inline-group" style="margin-left:auto;flex-wrap:wrap;">
+            <select id="analyticsMonthFilter" class="compact-select" title="按月份筛选"></select>
+            <select id="analyticsHostFilter" class="compact-select" title="按主持人筛选"></select>
+          </div>
         </div>
         <div class="kpi-grid-4" id="analyticsKpiGrid"></div>
         <div class="sub-tabs" id="analyticsSubTabs" style="margin-top:12px;">
           <button class="sub-tab active" data-antab="speakers">1. 讲师横向对比榜</button>
           <button class="sub-tab" data-antab="refunds">2. 退单率红黄灯预警榜</button>
           <button class="sub-tab" data-antab="topics">3. 议题 / 流派对比榜</button>
+          <button class="sub-tab" data-antab="monthly">4. 📝 个人月度复盘汇总</button>
         </div>
         <div id="anPane-speakers" class="table-wrap"></div>
         <div id="anPane-refunds" class="table-wrap hidden"></div>
         <div id="anPane-topics" class="table-wrap hidden"></div>
+        <div id="anPane-monthly" class="hidden"></div>
       </div>
     </div>
   </div>

@@ -21,6 +21,7 @@
     envelope: null,
     activePassword: "",
     meta: {},
+    facets: null,
     sessions: [],
     details: {},
     analyticsByBline: {},
@@ -28,13 +29,101 @@
     transcriptsLoading: false,
     transcriptsError: "",
     businessLineFilter: "",
+    monthFilter: "__recent__",
+    hostFilter: "",
     searchQuery: "",
     onlyLiveData: false,
     hasAutoPositioned: false,
+    listVisibleLimit: 80,
     activeSessionId: null,
+    activeDetailTab: "overview",
+    renderedTabs: new Set(),
     analyticsBline: "",
+    analyticsMonth: "__recent__",
+    analyticsHost: "",
     analyticsTab: "speakers",
+    monthlyOnlyWithData: false,
   };
+
+  const HOST_ALIAS = { "艾琳": "陈琳", "陈琳(艾琳)": "陈琳", "陈琳（艾琳）": "陈琳", "小杨老师": "小杨" };
+  function normalizeHost(h) {
+    const s = String(h || "").trim();
+    return HOST_ALIAS[s] || s;
+  }
+  function getPrevMonthStr() {
+    const now = new Date();
+    const prev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    return `${prev.getFullYear()}-${String(prev.getMonth() + 1).padStart(2, "0")}`;
+  }
+  function getRecentMonths() {
+    const now = new Date();
+    const cur = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+    return [cur, getPrevMonthStr()];
+  }
+  function hostBadgeHtml(host) {
+    const h = normalizeHost(host);
+    if (!h) return "";
+    let cls = "tag-host";
+    if (h === "小杨") cls += " host-xiaoyang";
+    else if (h === "陈琳") cls += " host-chenlin";
+    else if (h === "小艺") cls += " host-xiaoyi";
+    return `<span class="tag ${cls}">🎤 ${esc(h)}</span>`;
+  }
+  function fmtSecCn(sec) {
+    const s = Math.round(Number(sec || 0));
+    if (s <= 0) return "-";
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+    if (h > 0) return `${h}时${String(m).padStart(2, "0")}分`;
+    if (m > 0) return `${m}分${String(r).padStart(2, "0")}秒`;
+    return `${r}秒`;
+  }
+  function parsePct(v) {
+    const n = parseFloat(String(v || "").replace("%", "").trim());
+    return Number.isFinite(n) ? n : 0;
+  }
+  function parseDurSec(v) {
+    const s = String(v || "").trim();
+    if (!s || s === "/") return 0;
+    let tot = 0;
+    const mh = s.match(/(\d+)\s*(?:小时|时)/), mm = s.match(/(\d+)\s*分/), ms = s.match(/(\d+)\s*秒/);
+    if (mh || mm || ms) {
+      if (mh) tot += Number(mh[1]) * 3600;
+      if (mm) tot += Number(mm[1]) * 60;
+      if (ms) tot += Number(ms[1]);
+      return tot;
+    }
+    const mc = s.match(/^(\d+):(\d{2})(?::(\d{2}))?$/);
+    if (mc) return mc[3] !== undefined ? Number(mc[1]) * 3600 + Number(mc[2]) * 60 + Number(mc[3]) : Number(mc[1]) * 60 + Number(mc[2]);
+    return 0;
+  }
+  function populateFacets() {
+    const mMap = {}, hMap = {};
+    let emptyH = 0;
+    (state.sessions || []).forEach((s) => {
+      const ym = String(s.date_str || "").slice(0, 7);
+      if (/^\d{4}-\d{2}$/.test(ym)) mMap[ym] = (mMap[ym] || 0) + 1;
+      const h = normalizeHost(s.host);
+      if (!h) emptyH += 1;
+      else hMap[h] = (hMap[h] || 0) + 1;
+    });
+    const months = Object.keys(mMap).sort().reverse().map((m) => ({ month: m, count: mMap[m] }));
+    const hosts = Object.keys(hMap).sort((a, b) => hMap[b] - hMap[a] || a.localeCompare(b)).map((h) => ({ host: h, count: hMap[h] }));
+    const recLbl = getRecentMonths().join(" + ");
+    const mHtml = [
+      `<option value="__recent__">📅 近两月 (${esc(recLbl)})</option>`,
+      `<option value="">📅 全部月份</option>`,
+      ...months.map((m) => `<option value="${esc(m.month)}">${esc(m.month)} (${m.count}场)</option>`),
+    ].join("");
+    const hHtml = [
+      `<option value="">🎤 全部主持人</option>`,
+      ...hosts.map((h) => `<option value="${esc(h.host)}">🎤 ${esc(h.host)}${h.host === "陈琳" ? "·含艾琳" : ""} (${h.count})</option>`),
+      ...(emptyH > 0 ? [`<option value="__empty__">未标注主持人 (${emptyH})</option>`] : []),
+    ].join("");
+    if ($("monthFilter")) { $("monthFilter").innerHTML = mHtml; $("monthFilter").value = state.monthFilter; }
+    if ($("hostFilter")) { $("hostFilter").innerHTML = hHtml; $("hostFilter").value = state.hostFilter; }
+    if ($("analyticsMonthFilter")) { $("analyticsMonthFilter").innerHTML = mHtml; $("analyticsMonthFilter").value = state.analyticsMonth; }
+    if ($("analyticsHostFilter")) { $("analyticsHostFilter").innerHTML = hHtml; $("analyticsHostFilter").value = state.analyticsHost; }
+  }
 
   const $ = (id) => document.getElementById(id);
 
@@ -163,7 +252,10 @@
     const trCnt = state.meta.transcript_sessions_count || 0;
     $("publishMetaLine").textContent = `视频号 × MK后台 × 腾讯会议 · 共 ${state.sessions.length} 场有效直播（含 ${trCnt} 场逐字稿）· 更新于 ${pubTime}`;
 
+    populateFacets();
     renderSessionList();
+    const tb = document.querySelector(".topbar");
+    if (tb) document.documentElement.style.setProperty("--topbar-h", `${tb.offsetHeight}px`);
     // Kick off lazy background decryption of full transcripts so UI opens instantaneously!
     if (state.meta.include_transcripts) {
       setTimeout(() => loadTranscriptsInBackground(), 120);
@@ -230,6 +322,30 @@
     wrap.scrollTo({ top: targetTop, behavior: smooth ? "smooth" : "auto" });
   }
 
+  function highlightActiveSessionItem(id) {
+    const wrap = $("sessionList");
+    if (!wrap) return;
+    const prev = wrap.querySelector(".session-item.active");
+    if (prev && Number(prev.dataset.id) !== id) prev.classList.remove("active");
+    const next = wrap.querySelector(`.session-item[data-id="${id}"]`);
+    if (next) next.classList.add("active");
+  }
+
+  function matchMonthHost(s, monthVal, hostVal) {
+    if (monthVal === "__recent__") {
+      const rec = getRecentMonths();
+      if (!rec.includes(String(s.date_str || "").slice(0, 7))) return false;
+    } else if (monthVal) {
+      if (String(s.date_str || "").slice(0, 7) !== monthVal) return false;
+    }
+    if (hostVal === "__empty__") {
+      if (normalizeHost(s.host)) return false;
+    } else if (hostVal) {
+      if (normalizeHost(s.host) !== normalizeHost(hostVal)) return false;
+    }
+    return true;
+  }
+
   function renderSessionList() {
     const wrap = $("sessionList");
     const todayStr = getLocalTodayStr();
@@ -238,19 +354,38 @@
       list = list.filter((s) => s.business_line === state.businessLineFilter);
     }
     const q = state.searchQuery.trim().toLowerCase();
+    const qNorm = normalizeHost(state.searchQuery.trim()).toLowerCase();
+    // When searching globally while on default __recent__, search across all months!
+    const effMonth = q && state.monthFilter === "__recent__" ? "" : state.monthFilter;
+    list = list.filter((s) => matchMonthHost(s, effMonth, state.hostFilter));
     if (q) {
-      list = list.filter((s) =>
-        `${s.title || ""} ${s.speaker || ""} ${s.host || ""} ${s.course_name || ""} ${s.product_names || ""} ${s.channels_account || ""} ${s.mk_live_id || ""} ${s.date_str || ""}`
-          .toLowerCase()
-          .includes(q)
-      );
+      list = list.filter((s) => {
+        const hay = `${s.title || ""} ${s.speaker || ""} ${normalizeHost(s.host)} ${s.course_name || ""} ${s.product_names || ""} ${s.channels_account || ""} ${s.mk_live_id || ""} ${s.date_str || ""} ${s.refund_reason || ""} ${s.notes || ""}`.toLowerCase();
+        return hay.includes(q) || (qNorm && hay.includes(qNorm));
+      });
     }
     if (state.onlyLiveData) {
       list = list.filter(sessionHasData);
     }
+    const hintEl = $("sessionCountHint");
+    if (hintEl) {
+      const mHint = q && state.monthFilter === "__recent__" ? "全月搜索" : state.monthFilter === "__recent__" ? "默认近两月" : state.monthFilter || "全部月份";
+      hintEl.textContent = `当前显示 ${list.length} 场（${mHint}${state.hostFilter ? ` · ${state.hostFilter === "__empty__" ? "未标注" : state.hostFilter}` : ""}）`;
+    }
     if (!list.length) {
-      wrap.innerHTML = `<div class="muted" style="padding:18px;text-align:center;">暂无符合条件的场次</div>`;
+      wrap.innerHTML = `<div class="muted" style="padding:18px;text-align:center;">暂无符合条件的场次（可切换上方月份或主持人）</div>`;
       return;
+    }
+
+    let sliced = list;
+    let remaining = 0;
+    if (list.length > state.listVisibleLimit) {
+      let todayIdx = list.findIndex((s) => (s.date_str || "") >= todayStr);
+      if (todayIdx < 0) todayIdx = Math.max(0, list.length - 1);
+      const half = Math.floor(state.listVisibleLimit / 2);
+      const startIdx = Math.max(0, Math.min(todayIdx - half, list.length - state.listVisibleLimit));
+      sliced = list.slice(startIdx, startIdx + state.listVisibleLimit);
+      remaining = list.length - sliced.length;
     }
 
     let todayDividerInserted = false;
@@ -258,7 +393,7 @@
     let nearestPastOrTodayId = null;
     const chunks = [];
 
-    list.forEach((s) => {
+    sliced.forEach((s) => {
       const dStr = s.date_str || "";
       const isToday = dStr === todayStr;
       const isFuture = dStr !== "" && dStr > todayStr;
@@ -292,6 +427,7 @@
         const isCh = !isNurture && s.ch_refund_alert === "yellow";
         refundDot = `<span class="dot warn">🟡 ${isCh ? "视" : "MK"}退${fmtPct(isCh ? s.ch_refund_rate : s.mk_refund_rate)}</span>`;
       }
+      const tailDot = (s.tail_order_count || 0) > 0 ? `<span class="dot on">尾款${s.tail_order_count}</span>` : "";
 
       const dayBadge = isToday
         ? `<span class="tag tag-today">今天</span>`
@@ -302,8 +438,9 @@
       chunks.push(`
         <div class="session-item ${isAct ? "active" : ""} ${isToday ? "today-item" : isFuture && !sessionHasData(s) ? "future-item" : ""}" data-id="${s.id}">
           <div class="si-top">
-            <div style="display:flex;gap:4px;align-items:center;">
+            <div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap;">
               <span class="tag ${bm.cls}">${bm.label}</span>
+              ${hostBadgeHtml(s.host)}
               ${dayBadge}
             </div>
             <span class="muted">${esc(s.date_str || "未设日期")} ${esc(s.start_time || "")}</span>
@@ -319,6 +456,7 @@
             <span class="dot ${prodCnt > 0 ? "prod" : ""}">品(${prodCnt})</span>
             <span class="dot ${hasTr ? "on" : ""}">逐字稿(${s.transcript_count || 0})</span>
             <span class="dot ${hasTl ? "on" : ""}">曲线/单(${(s.timeline_count || 0) + (s.order_rows_count || 0)})</span>
+            ${tailDot}
             ${refundDot}
           </div>
         </div>
@@ -328,31 +466,40 @@
     if (!todayDividerInserted) {
       chunks.push(`<div id="todayAnchor" class="today-divider">📍 今天 · ${todayStr}</div>`);
     }
+    if (remaining > 0) {
+      chunks.push(`<button id="btnLoadMoreSessions" class="load-more-btn" type="button">展开更多场次（还有 ${remaining} 场）</button>`);
+    }
 
     wrap.innerHTML = chunks.join("");
-    wrap.querySelectorAll(".session-item").forEach((el) => {
-      el.addEventListener("click", () => selectSession(Number(el.dataset.id)));
-    });
 
     if (!state.hasAutoPositioned && !q) {
       state.hasAutoPositioned = true;
       requestAnimationFrame(() => jumpSidebarToToday(false));
-      const autoId = firstTodayId || nearestPastOrTodayId;
+      const autoId = firstTodayId || nearestPastOrTodayId || (sliced[0] && sliced[0].id);
       if (!state.activeSessionId && autoId) selectSession(autoId);
     }
   }
 
-  // ---------------- Session Detail ----------------
+  // ---------------- Session Detail (Zero Sidebar Rebuild + Lazy Tab Rendering) ----------------
 
   function statCell(label, val) {
     return `<div class="stat-cell"><div class="stat-label">${esc(label)}</div><div class="stat-val">${esc(val)}</div></div>`;
   }
 
+  function ensureTabRendered(tabName, full, sid) {
+    if (!full || state.renderedTabs.has(tabName)) return;
+    state.renderedTabs.add(tabName);
+    if (tabName === "timeline") renderTimelineTab(full);
+    else if (tabName === "review") renderReviewTab(full);
+    else if (tabName === "materials") renderMaterialsTab(full, sid);
+  }
+
   function selectSession(id) {
     state.activeSessionId = id;
-    renderSessionList();
+    highlightActiveSessionItem(id);
     const full = state.details[String(id)];
     if (!full) return;
+    state.renderedTabs = new Set();
     $("emptyWorkspace").classList.add("hidden");
     $("detailPanel").classList.remove("hidden");
     renderDetail(full, id);
@@ -384,6 +531,7 @@
     const mkTwinNote = mkTwinMatch ? mkTwinMatch[0].trim() : "";
     $("heroTags").innerHTML = `
       <span class="tag ${bm.cls}">${bm.label}</span>
+      ${hostBadgeHtml(s.host)}
       <span class="tag tag-amber">${modeLabel}</span>
       ${!isNurtureHero && s.channels_account ? `<span class="tag tag-blue">📺 ${esc(s.channels_account)}</span>` : ""}
       ${s.mk_live_id ? `<span class="tag">MK ID: ${esc(s.mk_live_id)}</span>` : ""}
@@ -473,9 +621,31 @@
           .join("")
       : `<tr><td colspan="8" class="muted" style="text-align:center;">暂无商品明细</td></tr>`;
 
+    const tailOrders = Number(s.tail_order_count || 0);
+    const storedTailRate = Number(s.tail_conv_rate || 0);
+    const depOrders = isNurture ? Number(mk.order_count || 0) : Number(ch.order_count || 0) + Number(mk.order_count || 0);
+    const effTailRate = storedTailRate > 0 ? storedTailRate : depOrders > 0 && tailOrders > 0 ? tailOrders / depOrders : 0;
+    const campOrders = Number(s.camp_tail_orders || 0);
+    const campGmv = Number(s.camp_tail_gmv || 0);
+    const liveSumGmv = (isNurture ? 0 : Number(ch.gmv || 0)) + Number(mk.direct_gmv || 0) + Number(mk.tail_gmv || 0) + campGmv;
+    const effTotalGmv = Number(s.total_conv_gmv || 0) > 0 ? Number(s.total_conv_gmv) : liveSumGmv;
+    if ($("proConvGrid")) {
+      $("proConvGrid").innerHTML = [
+        statCell("尾款量(单)", tailOrders),
+        statCell("尾款转化率", effTailRate > 0 ? (effTailRate * 100).toFixed(1) + "%" : "-"),
+        statCell("训练营长尾单", campOrders),
+        statCell("训练营长尾流水", `¥${campGmv.toLocaleString("zh-CN", { maximumFractionDigits: 0 })}`),
+        statCell("顾问添加数", s.advisor_adds || 0),
+        statCell("转化流水合计", `¥${effTotalGmv.toLocaleString("zh-CN", { maximumFractionDigits: 0 })}`),
+      ].join("");
+      $("proConvCalcBar").innerHTML = s.refund_reason
+        ? `<span class="tag tag-red">退费原因备注：${esc(s.refund_reason)}</span>`
+        : `<span class="muted">转化流水合计 = 直播流水 + 尾款 + 训练营长尾（导入《专业课直播汇总表》后自动更新）</span>`;
+    }
+
     $("sessionMetaGrid").innerHTML = [
       statCell("讲师", s.speaker || "-"),
-      statCell("主持人", s.host || "-"),
+      statCell("主持人", normalizeHost(s.host) || "-"),
       statCell("运营/场控", s.ops || "-"),
       statCell("目标单数", s.order_target || "-"),
       statCell("课程单价", s.course_price ? `¥${s.course_price}` : "-"),
@@ -484,9 +654,10 @@
       statCell("备注", s.notes || "-"),
     ].join("");
 
-    renderTimelineTab(full);
-    renderReviewTab(full);
-    renderMaterialsTab(full, sid);
+    state.renderedTabs.add("overview");
+    if (state.activeDetailTab && state.activeDetailTab !== "overview") {
+      ensureTabRendered(state.activeDetailTab, full, sid);
+    }
   }
 
   function renderTimelineTab(full) {
@@ -682,32 +853,148 @@
     $("transcriptSearch").oninput = (e) => renderTr(e.target.value);
   }
 
-  // ---------------- Cross-Session Analytics ----------------
+  // ---------------- Dynamic Client-Side Analytics & Personal Monthly Summary ----------------
+
+  function classifyBucket(s) {
+    const bl = s.business_line || "pro_course";
+    if (bl === "pro_course") return ["pro_course", "专业课 / 训练营"];
+    if (bl === "group_supervision") return ["group_supervision", "团督（团体督导）"];
+    if (bl === "platform_live") return ["platform_live", "平台直播"];
+    if (bl === "nurture") {
+      const txt = `${s.title || ""} ${s.course_name || ""} ${s.notes || ""}`;
+      if (/(观摩|连续咨询|单次咨询|成长团体|亚隆|咨询现场|解梦)/.test(txt)) {
+        return ["nurture_observation", "咨询观摩"];
+      }
+      return ["nurture_supervision", "大咖督导"];
+    }
+    return [bl, bl];
+  }
+
+  function effectiveGmvOf(s) {
+    if (Number(s.effective_total_gmv || 0) > 0) return Number(s.effective_total_gmv);
+    if (Number(s.total_conv_gmv || 0) > 0) return Number(s.total_conv_gmv);
+    const isN = s.business_line === "nurture";
+    return (isN ? 0 : Number(s.ch_gmv || 0)) + Number(s.mk_direct_gmv || 0) + Number(s.mk_tail_gmv || 0) + Number(s.camp_tail_gmv || 0);
+  }
 
   function renderAnalytics() {
-    const data = state.analyticsByBline[state.analyticsBline] || state.analyticsByBline[""] || {};
-    const alerts = data.refund_alerts || [];
+    let sessions = (state.sessions || []).filter((s) => matchMonthHost(s, state.analyticsMonth, state.analyticsHost));
+    if (state.analyticsBline) {
+      sessions = sessions.filter((s) => s.business_line === state.analyticsBline);
+    }
+
+    const bySpk = {};
+    const byTopic = {};
+    const alerts = [];
+    let grandGmv = 0, grandTail = 0, grandCamp = 0;
+
+    sessions.forEach((s) => {
+      const isN = s.business_line === "nurture";
+      const watch = isN ? Number(s.mk_watch || 0) : Number(s.mk_watch || 0) + Number(s.ch_watch || 0);
+      const maxOn = isN ? Number(s.mk_max_online || 0) : Math.max(Number(s.mk_max_online || 0), Number(s.ch_max_online || 0));
+      const orders = isN ? Number(s.mk_orders || 0) : Number(s.mk_orders || 0) + Number(s.ch_orders || 0);
+      const tailO = Number(s.tail_order_count || 0);
+      const campO = Number(s.camp_tail_orders || 0);
+      const gmv = effectiveGmvOf(s);
+      const refunds = isN ? Number(s.mk_refunds || 0) : Number(s.mk_refunds || 0) + Number(s.ch_refunds || 0);
+      const fin = parsePct(s.mk_finish_rate) || parsePct(s.mk_overall_finish_rate);
+      const discuss = Number(s.mk_discuss || 0);
+      grandGmv += gmv;
+      grandTail += tailO;
+      grandCamp += campO;
+
+      if ((!isN && (s.ch_refund_alert === "red" || s.ch_refund_alert === "yellow")) || s.mk_refund_alert === "red" || s.mk_refund_alert === "yellow") {
+        alerts.push({
+          id: s.id, date_str: s.date_str, host: normalizeHost(s.host), speaker: s.speaker, title: s.title, business_line: s.business_line,
+          ch_orders: isN ? 0 : s.ch_orders || 0, ch_refunds: isN ? 0 : s.ch_refunds || 0,
+          ch_refund_rate: isN ? 0 : s.ch_refund_rate || 0, ch_refund_alert: isN ? "none" : s.ch_refund_alert,
+          mk_orders: s.mk_orders || 0, mk_refunds: s.mk_refunds || 0,
+          mk_refund_rate: s.mk_refund_rate || 0, mk_refund_alert: s.mk_refund_alert,
+          refund_reason: s.refund_reason || "", products: s.product_names || s.course_name || "",
+        });
+      }
+
+      let spk = String(s.speaker || "").trim();
+      if (!spk || /^\d+(?:\.\d+)?$/.test(spk)) spk = "未标注讲师";
+      if (!bySpk[spk]) {
+        bySpk[spk] = { speaker: spk, sessions: 0, with_transcript: 0, total_watch: 0, max_online_peak: 0, avg_online_sum: 0, fins: [], total_orders: 0, total_tail_orders: 0, total_gmv: 0, total_refunds: 0, products: new Set() };
+      }
+      const sp = bySpk[spk];
+      sp.sessions += 1;
+      if ((s.transcript_count || 0) > 0) sp.with_transcript += 1;
+      sp.total_watch += watch;
+      sp.max_online_peak = Math.max(sp.max_online_peak, maxOn);
+      sp.avg_online_sum += maxOn;
+      if (fin > 0) sp.fins.push(fin);
+      sp.total_orders += orders;
+      sp.total_tail_orders += tailO;
+      sp.total_gmv += gmv;
+      sp.total_refunds += refunds;
+      if (s.product_names) String(s.product_names).split(" | ").forEach((p) => p.trim() && sp.products.add(p.trim().slice(0, 30)));
+
+      let tags = String(s.tags || "").replace(/，/g, ",").split(",").map((t) => t.trim().replace(/^#/, "")).filter(Boolean);
+      if (!tags.length) {
+        const ts = s.title || "";
+        ["青少年", "厌学", "家庭治疗", "精神分析", "心理动力学", "CBT", "短焦", "催眠", "人本", "叙事", "创伤", "伴侣", "抑郁", "焦虑", "伦理"].forEach((kw) => {
+          if (ts.includes(kw)) tags.push(kw);
+        });
+      }
+      if (!tags.length) tags = [s.content_strategy || "其他议题"];
+      tags.slice(0, 3).forEach((tg) => {
+        if (!byTopic[tg]) byTopic[tg] = { topic: tg, sessions: 0, total_watch: 0, max_online_peak: 0, fins: [], total_discuss: 0, total_orders: 0, total_tail_orders: 0, total_gmv: 0 };
+        const tp = byTopic[tg];
+        tp.sessions += 1;
+        tp.total_watch += watch;
+        tp.max_online_peak = Math.max(tp.max_online_peak, maxOn);
+        if (fin > 0) tp.fins.push(fin);
+        tp.total_discuss += discuss;
+        tp.total_orders += orders;
+        tp.total_tail_orders += tailO;
+        tp.total_gmv += gmv;
+      });
+    });
+
+    const spks = Object.values(bySpk)
+      .map((sp) => ({
+        ...sp,
+        avg_watch: Math.round(sp.total_watch / Math.max(1, sp.sessions)),
+        avg_max_online: Math.round(sp.avg_online_sum / Math.max(1, sp.sessions)),
+        avg_finish_rate: sp.fins.length ? Number((sp.fins.reduce((a, b) => a + b, 0) / sp.fins.length).toFixed(1)) : 0,
+        products: Array.from(sp.products).slice(0, 4),
+      }))
+      .sort((a, b) => b.total_gmv - a.total_gmv || b.avg_max_online - a.avg_max_online || b.avg_watch - a.avg_watch);
+
+    const topics = Object.values(byTopic)
+      .map((tp) => ({
+        ...tp,
+        avg_watch: Math.round(tp.total_watch / Math.max(1, tp.sessions)),
+        avg_finish_rate: tp.fins.length ? Number((tp.fins.reduce((a, b) => a + b, 0) / tp.fins.length).toFixed(1)) : 0,
+        avg_discuss: Math.round(tp.total_discuss / Math.max(1, tp.sessions)),
+      }))
+      .sort((a, b) => b.total_gmv - a.total_gmv || b.avg_watch - a.avg_watch);
+
+    alerts.sort((a, b) => Math.max(b.ch_refund_rate, b.mk_refund_rate) - Math.max(a.ch_refund_rate, a.mk_refund_rate));
+
     $("analyticsKpiGrid").innerHTML = `
-      <div class="kpi-box"><div class="kpi-label">统计场次总数</div><div class="kpi-val">${data.total_sessions || 0}</div></div>
-      <div class="kpi-box"><div class="kpi-label">已配逐字稿场次</div><div class="kpi-val">${data.with_transcript || 0}</div></div>
-      <div class="kpi-box"><div class="kpi-label">已记录挂品(品)场次</div><div class="kpi-val">${data.with_products || 0}</div></div>
+      <div class="kpi-box"><div class="kpi-label">统计场次总数</div><div class="kpi-val">${sessions.length}</div></div>
+      <div class="kpi-box"><div class="kpi-label">真实转化流水合计</div><div class="kpi-val">¥${grandGmv.toLocaleString("zh-CN", { maximumFractionDigits: 0 })}</div></div>
+      <div class="kpi-box"><div class="kpi-label">尾款 / 训练营长尾</div><div class="kpi-val">${grandTail} / ${grandCamp}单</div></div>
       <div class="kpi-box ${alerts.length ? "kpi-danger" : ""}"><div class="kpi-label">退单率红黄灯预警</div><div class="kpi-val">${alerts.length}</div></div>
     `;
 
-    const spks = data.speakers || [];
     $("anPane-speakers").innerHTML = spks.length
-      ? `<table class="data-table"><thead><tr><th>讲师</th><th>场次</th><th>有逐字稿</th><th>均场观</th><th>均最高在线</th><th>峰值在线</th><th>均完看率</th><th>均讨论</th><th>总订单</th><th>总流水(¥)</th><th>总退款</th><th>常带商品（品）</th></tr></thead><tbody>${spks
+      ? `<table class="data-table"><thead><tr><th>讲师</th><th>场次</th><th>有逐字稿</th><th>均场观</th><th>均最高在线</th><th>峰值在线</th><th>均完看率</th><th>总订金单</th><th>尾款量</th><th>真实流水(¥)</th><th>总退款</th><th>常带商品（品）</th></tr></thead><tbody>${spks
           .map(
-            (r) => `<tr><td><strong>${esc(r.speaker)}</strong></td><td>${r.sessions}</td><td>${r.with_transcript}</td><td>${r.avg_watch}</td><td>${r.avg_max_online}</td><td><strong>${r.max_online_peak}</strong></td><td>${r.avg_finish_rate ? r.avg_finish_rate + "%" : "-"}</td><td>${r.avg_discuss}</td><td>${r.total_orders}</td><td>¥${Number(r.total_gmv || 0).toFixed(0)}</td><td>${r.total_refunds > 0 ? `<span class="tag tag-red">${r.total_refunds}</span>` : "0"}</td><td class="muted">${esc((r.products || []).join(" / ") || "-")}</td></tr>`
+            (r) => `<tr><td><strong>${esc(r.speaker)}</strong></td><td>${r.sessions}</td><td>${r.with_transcript}</td><td>${r.avg_watch}</td><td>${r.avg_max_online}</td><td><strong>${r.max_online_peak}</strong></td><td>${r.avg_finish_rate ? r.avg_finish_rate + "%" : "-"}</td><td>${r.total_orders}</td><td>${r.total_tail_orders || 0}</td><td><strong>¥${Number(r.total_gmv || 0).toLocaleString("zh-CN", { maximumFractionDigits: 0 })}</strong></td><td>${r.total_refunds > 0 ? `<span class="tag tag-red">${r.total_refunds}</span>` : "0"}</td><td class="muted">${esc((r.products || []).join(" / ") || "-")}</td></tr>`
           )
           .join("")}</tbody></table>`
-      : `<div class="muted" style="padding:18px;">暂无讲师对比数据。</div>`;
+      : `<div class="muted" style="padding:18px;">当前筛选范围内暂无讲师对比数据。</div>`;
 
     $("anPane-refunds").innerHTML = alerts.length
-      ? `<table class="data-table"><thead><tr><th>日期</th><th>讲师</th><th>直播主题（点击跳转）</th><th>业务线</th><th>视频号成交/退款</th><th>MK APP 成交/退款</th><th>所带商品（品）</th></tr></thead><tbody>${alerts
+      ? `<table class="data-table"><thead><tr><th>日期</th><th>主持人</th><th>讲师</th><th>直播主题（点击跳转）</th><th>业务线</th><th>视频号成交/退款</th><th>MK APP 成交/退款</th><th>退费原因 / 商品</th></tr></thead><tbody>${alerts
           .map((a) => {
             const bm = BLINE_META[a.business_line] || { label: a.business_line, cls: "" };
-            return `<tr class="clickable-row" data-jump-sid="${a.id}"><td>${esc(a.date_str)}</td><td><strong>${esc(a.speaker || "-")}</strong></td><td>${esc(a.title)}</td><td><span class="tag ${bm.cls}">${bm.label}</span></td><td>${a.ch_orders || 0}单 / ${refundAlertBadge(a.ch_refund_alert, a.ch_refund_rate, a.ch_refunds || 0)}</td><td>${a.mk_orders || 0}单 / ${refundAlertBadge(a.mk_refund_alert, a.mk_refund_rate, a.mk_refunds || 0)}</td><td class="muted">${esc(a.products || "-")}</td></tr>`;
+            return `<tr class="clickable-row" data-jump-sid="${a.id}"><td>${esc(a.date_str)}</td><td>${hostBadgeHtml(a.host) || "-"}</td><td><strong>${esc(a.speaker || "-")}</strong></td><td>${esc(a.title)}</td><td><span class="tag ${bm.cls}">${bm.label}</span></td><td>${a.ch_orders || 0}单 / ${refundAlertBadge(a.ch_refund_alert, a.ch_refund_rate, a.ch_refunds || 0)}</td><td>${a.mk_orders || 0}单 / ${refundAlertBadge(a.mk_refund_alert, a.mk_refund_rate, a.mk_refunds || 0)}</td><td class="muted">${a.refund_reason ? `<strong style="color:#b91c1c;">${esc(a.refund_reason)}</strong>` : esc(a.products || "-")}</td></tr>`;
           })
           .join("")}</tbody></table>`
       : `<div class="banner-green">当前筛选范围内暂无高退单预警场次。</div>`;
@@ -719,19 +1006,171 @@
       });
     });
 
-    const topics = data.topics || [];
     $("anPane-topics").innerHTML = topics.length
-      ? `<table class="data-table"><thead><tr><th>议题 / 流派标签</th><th>场次</th><th>均场观</th><th>峰值在线</th><th>均完看率</th><th>均讨论</th><th>总订单</th><th>总流水(¥)</th></tr></thead><tbody>${topics
+      ? `<table class="data-table"><thead><tr><th>议题 / 流派标签</th><th>场次</th><th>均场观</th><th>峰值在线</th><th>均完看率</th><th>均讨论</th><th>订金单</th><th>尾款量</th><th>真实流水(¥)</th></tr></thead><tbody>${topics
           .map(
-            (t) => `<tr><td><strong>${esc(t.topic)}</strong></td><td>${t.sessions}</td><td>${t.avg_watch}</td><td><strong>${t.max_online_peak}</strong></td><td>${t.avg_finish_rate ? t.avg_finish_rate + "%" : "-"}</td><td>${t.avg_discuss}</td><td>${t.total_orders}</td><td>¥${Number(t.total_gmv || 0).toFixed(0)}</td></tr>`
+            (t) => `<tr><td><strong>${esc(t.topic)}</strong></td><td>${t.sessions}</td><td>${t.avg_watch}</td><td><strong>${t.max_online_peak}</strong></td><td>${t.avg_finish_rate ? t.avg_finish_rate + "%" : "-"}</td><td>${t.avg_discuss}</td><td>${t.total_orders}</td><td>${t.total_tail_orders || 0}</td><td><strong>¥${Number(t.total_gmv || 0).toLocaleString("zh-CN", { maximumFractionDigits: 0 })}</strong></td></tr>`
           )
           .join("")}</tbody></table>`
-      : `<div class="muted" style="padding:18px;">暂无议题标签统计数据。</div>`;
+      : `<div class="muted" style="padding:18px;">当前筛选范围内暂无议题标签统计数据。</div>`;
+
+    if (state.analyticsTab === "monthly") renderMonthlySummary();
+  }
+
+  function renderMonthlySummary() {
+    const wrap = $("anPane-monthly");
+    if (!wrap) return;
+    let sessions = (state.sessions || []).filter((s) => matchMonthHost(s, state.analyticsMonth, state.analyticsHost));
+    if (state.monthlyOnlyWithData) sessions = sessions.filter(sessionHasData);
+
+    const order = [
+      ["pro_course", "专业课 / 训练营"],
+      ["group_supervision", "团督（团体督导）"],
+      ["nurture_supervision", "大咖督导"],
+      ["nurture_observation", "咨询观摩"],
+      ["platform_live", "平台直播"],
+    ];
+    const mkB = (k, lbl) => ({ key: k, label: lbl, sessions: 0, aired_sessions: 0, ch_watch: 0, mk_watch: 0, total_watch: 0, durNum: 0, durDen: 0, fins: [], deposit_orders: 0, tail_orders: 0, camp_tail_orders: 0, camp_tail_gmv: 0, refund_count: 0, total_conv_gmv: 0 });
+    const buckets = {};
+    order.forEach(([k, lbl]) => (buckets[k] = mkB(k, lbl)));
+    const grand = mkB("total", "全业务线合计");
+    const items = [];
+    const refundNotes = [];
+
+    sessions.forEach((s) => {
+      const [bk, blbl] = classifyBucket(s);
+      if (!buckets[bk]) buckets[bk] = mkB(bk, blbl);
+      const isN = s.business_line === "nurture";
+      const chW = isN ? 0 : Number(s.ch_watch || 0), mkW = Number(s.mk_watch || 0), totW = chW + mkW;
+      const depO = (isN ? 0 : Number(s.ch_orders || 0)) + Number(s.mk_orders || 0);
+      const tailO = Number(s.tail_order_count || 0), campO = Number(s.camp_tail_orders || 0), campG = Number(s.camp_tail_gmv || 0);
+      const refC = (isN ? 0 : Number(s.ch_refunds || 0)) + Number(s.mk_refunds || 0);
+      const totG = effectiveGmvOf(s);
+      const aired = sessionHasData(s) || totG > 0;
+      const chSec = isN ? 0 : Number(s.ch_avg_watch_sec || 0) || parseDurSec(s.ch_avg_watch);
+      const mkSec = Number(s.mk_avg_watch_sec || 0) || parseDurSec(s.mk_avg_watch);
+      const fin = parsePct(s.mk_finish_rate) || parsePct(s.mk_overall_finish_rate);
+
+      items.push({ id: s.id, date_str: s.date_str || "", start_time: s.start_time || "", bucket: blbl, speaker: s.speaker || "", title: s.title || "", total_watch: totW, deposit_orders: depO, tail_orders: tailO, refund_count: refC, total_conv_gmv: totG });
+      if (s.refund_reason) refundNotes.push(`- \`${s.date_str}\` **${s.title}**（退${refC}单）：${s.refund_reason}`);
+
+      [buckets[bk], grand].forEach((b) => {
+        b.sessions += 1;
+        if (aired) b.aired_sessions += 1;
+        b.ch_watch += chW; b.mk_watch += mkW; b.total_watch += totW;
+        if (chSec > 0) { const w = chW > 0 ? chW : 1; b.durNum += chSec * w; b.durDen += w; }
+        if (mkSec > 0) { const w = mkW > 0 ? mkW : 1; b.durNum += mkSec * w; b.durDen += w; }
+        if (fin > 0) b.fins.push(fin);
+        b.deposit_orders += depO; b.tail_orders += tailO; b.camp_tail_orders += campO; b.camp_tail_gmv += campG;
+        b.refund_count += refC; b.total_conv_gmv += totG;
+      });
+    });
+
+    const finB = (b) => ({
+      ...b,
+      avg_watch_text: fmtSecCn(b.durDen > 0 ? b.durNum / b.durDen : 0),
+      avg_finish_rate: b.fins.length ? Number((b.fins.reduce((a, c) => a + c, 0) / b.fins.length).toFixed(1)) : 0,
+      tail_conv_rate: b.deposit_orders > 0 && b.tail_orders > 0 ? b.tail_orders / b.deposit_orders : 0,
+    });
+    const bucketRows = order.map(([k]) => finB(buckets[k])).filter((b) => b.sessions > 0);
+    const tot = finB(grand);
+    const monthLbl = state.analyticsMonth === "__recent__" ? "近两月" : state.analyticsMonth || "全部月份";
+    const hostLbl = state.analyticsHost === "__empty__" ? "未标注主持人" : normalizeHost(state.analyticsHost) || "全部主持人";
+
+    const mdLines = [
+      `## ${monthLbl} · ${hostLbl} 直播复盘月度汇总`,
+      "",
+      `- **统计范围**：${monthLbl} ｜ 主持人：${hostLbl} ｜ 共 **${tot.sessions} 场**（已播有数据 ${tot.aired_sessions} 场）`,
+      `- **总观看人次**：**${tot.total_watch.toLocaleString()}**（视频号 ${tot.ch_watch.toLocaleString()} + MK APP ${tot.mk_watch.toLocaleString()}） ｜ **加权人均停留**：${tot.avg_watch_text} ｜ **平均完看率**：${tot.avg_finish_rate ? tot.avg_finish_rate + "%" : "-"}`,
+      `- **核心转化与流水**：直播订金/当场单 **${tot.deposit_orders} 单** ｜ 尾款 **${tot.tail_orders} 单**（尾款率 ${(tot.tail_conv_rate * 100).toFixed(1)}%） ｜ 训练营长尾 **${tot.camp_tail_orders} 单** ｜ 退单 **${tot.refund_count} 单** ｜ **真实转化流水合计：¥${Math.round(tot.total_conv_gmv).toLocaleString()}**`,
+      "",
+      "### 一、分业务线核心指标汇总",
+      "| 业务线 | 场次(已播) | 总观看(视+MK) | 人均停留 | 完看率 | 订金/当场单 | 尾款量(转化率) | 训练营长尾 | 退单 | 真实转化流水 |",
+      "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+      ...[...bucketRows, tot].map((r) => {
+        const nm = r.key === "total" ? `**${r.label}**` : r.label;
+        const tailS = r.tail_orders ? `${r.tail_orders}单 (${(r.tail_conv_rate * 100).toFixed(1)}%)` : "0";
+        const campS = r.camp_tail_orders || r.camp_tail_gmv ? `${r.camp_tail_orders}单 / ¥${Math.round(r.camp_tail_gmv).toLocaleString()}` : "-";
+        return `| ${nm} | ${r.sessions}(${r.aired_sessions}) | ${r.total_watch.toLocaleString()} (${r.ch_watch.toLocaleString()}+${r.mk_watch.toLocaleString()}) | ${r.avg_watch_text} | ${r.avg_finish_rate ? r.avg_finish_rate + "%" : "-"} | ${r.deposit_orders} | ${tailS} | ${campS} | ${r.refund_count} | ¥${Math.round(r.total_conv_gmv).toLocaleString()} |`;
+      }),
+    ];
+    if (items.length) {
+      mdLines.push("", "### 二、场次明细清单", "| 日期 | 业务线 | 讲师 | 主题 | 总观看 | 订金/当场单 | 尾款 | 退单 | 转化流水 |", "|---|---|---|---|---:|---:|---:|---:|---:|");
+      items.forEach((it) => mdLines.push(`| ${it.date_str} ${it.start_time} | ${it.bucket} | ${it.speaker || "-"} | ${it.title} | ${it.total_watch.toLocaleString()} | ${it.deposit_orders} | ${it.tail_orders} | ${it.refund_count} | ¥${Math.round(it.total_conv_gmv).toLocaleString()} |`));
+    }
+    if (refundNotes.length) mdLines.push("", "### 三、退费原因与异常备注", ...refundNotes);
+    const mdText = mdLines.join("\n");
+
+    wrap.innerHTML = `
+      <div class="monthly-toolbar">
+        <div><strong>📝 ${esc(monthLbl)} · ${esc(hostLbl)} 个人月度复盘一键汇总</strong></div>
+        <div class="inline-group">
+          <label class="inline-check" style="margin:0;font-size:12px;cursor:pointer;">
+            <input type="checkbox" id="chkMonthlyOnlyData" ${state.monthlyOnlyWithData ? "checked" : ""} /> 仅统计已播/有数据场次
+          </label>
+          <button id="btnCopyMonthlyMd" class="btn btn-primary btn-xs" type="button">📋 一键复制 Markdown（用于月度要事）</button>
+        </div>
+      </div>
+      <div class="monthly-kpi-grid">
+        <div class="kpi-box"><div class="kpi-label">场次(已播)</div><div class="kpi-val">${tot.sessions} <span style="font-size:12px;color:#64748b;">(${tot.aired_sessions})</span></div></div>
+        <div class="kpi-box"><div class="kpi-label">总观看人次</div><div class="kpi-val">${tot.total_watch.toLocaleString()}</div></div>
+        <div class="kpi-box"><div class="kpi-label">加权人均停留</div><div class="kpi-val" style="font-size:17px;">${esc(tot.avg_watch_text)}</div></div>
+        <div class="kpi-box"><div class="kpi-label">平均完看率</div><div class="kpi-val">${tot.avg_finish_rate ? tot.avg_finish_rate + "%" : "-"}</div></div>
+        <div class="kpi-box"><div class="kpi-label">订金 / 尾款 / 退单</div><div class="kpi-val" style="font-size:16px;">${tot.deposit_orders} / ${tot.tail_orders} / <span style="color:#dc2626;">${tot.refund_count}</span></div></div>
+        <div class="kpi-box"><div class="kpi-label">真实转化流水</div><div class="kpi-val" style="color:#059669;">¥${Math.round(tot.total_conv_gmv).toLocaleString()}</div></div>
+      </div>
+      <div class="table-wrap" style="margin-bottom:12px;">
+        <table class="data-table">
+          <thead><tr><th>业务线</th><th>场次(已播)</th><th>总观看(视频号+MK)</th><th>人均停留</th><th>完看率</th><th>订金/当场单</th><th>尾款量(转化率)</th><th>训练营长尾</th><th>退单</th><th>真实转化流水</th></tr></thead>
+          <tbody>${[...bucketRows, tot].map((r) => {
+            const st = r.key === "total" ? ' style="background:#f8fafc;font-weight:700;"' : "";
+            const tailTxt = r.tail_orders ? `${r.tail_orders}单 (${(r.tail_conv_rate * 100).toFixed(1)}%)` : "0";
+            const campTxt = r.camp_tail_orders || r.camp_tail_gmv ? `${r.camp_tail_orders}单 / ¥${Math.round(r.camp_tail_gmv).toLocaleString()}` : "-";
+            return `<tr${st}><td>${esc(r.label)}</td><td>${r.sessions} (${r.aired_sessions})</td><td><strong>${r.total_watch.toLocaleString()}</strong> <span class="muted">(${r.ch_watch.toLocaleString()}+${r.mk_watch.toLocaleString()})</span></td><td>${esc(r.avg_watch_text)}</td><td>${r.avg_finish_rate ? r.avg_finish_rate + "%" : "-"}</td><td>${r.deposit_orders}</td><td>${tailTxt}</td><td>${campTxt}</td><td>${r.refund_count > 0 ? `<span class="tag tag-red">${r.refund_count}</span>` : "0"}</td><td><strong>¥${Math.round(r.total_conv_gmv).toLocaleString()}</strong></td></tr>`;
+          }).join("")}</tbody>
+        </table>
+      </div>
+      <h4 style="margin:8px 0 6px;font-size:13px;">场次明细（共 ${items.length} 场 · 点击行直接跳转）</h4>
+      <div class="table-wrap" style="max-height:220px;overflow-y:auto;margin-bottom:12px;">
+        ${items.length ? `<table class="data-table"><thead><tr><th>日期</th><th>业务线</th><th>讲师</th><th>主题</th><th>总观看</th><th>订金单</th><th>尾款</th><th>退单</th><th>转化流水</th></tr></thead><tbody>${items.map((it) => `<tr class="clickable-row" data-jump-sid="${it.id}"><td>${esc(it.date_str)} ${esc(it.start_time)}</td><td>${esc(it.bucket)}</td><td>${esc(it.speaker || "-")}</td><td>${esc(it.title)}</td><td>${it.total_watch.toLocaleString()}</td><td>${it.deposit_orders}</td><td>${it.tail_orders}</td><td>${it.refund_count}</td><td>¥${Math.round(it.total_conv_gmv).toLocaleString()}</td></tr>`).join("")}</tbody></table>` : `<div class="muted" style="padding:12px;">暂无场次。</div>`}
+      </div>
+      <details><summary style="cursor:pointer;font-weight:600;font-size:12px;color:#334155;margin-bottom:6px;">预览 Markdown 原文</summary><pre class="markdown-box" style="max-height:240px;">${esc(mdText)}</pre></details>
+    `;
+
+    $("chkMonthlyOnlyData").addEventListener("change", (e) => {
+      state.monthlyOnlyWithData = e.target.checked;
+      renderMonthlySummary();
+    });
+    $("btnCopyMonthlyMd").addEventListener("click", () => {
+      navigator.clipboard.writeText(mdText);
+      toast(`已复制「${monthLbl} · ${hostLbl}」月度复盘 Markdown！`);
+    });
+    wrap.querySelectorAll("[data-jump-sid]").forEach((tr) => {
+      tr.addEventListener("click", () => {
+        $("modalAnalytics").classList.add("hidden");
+        selectSession(Number(tr.dataset.jumpSid));
+      });
+    });
   }
 
   // ---------------- Event Bindings ----------------
 
   function bindEvents() {
+    window.addEventListener("resize", () => {
+      const tb = document.querySelector(".topbar");
+      if (tb) document.documentElement.style.setProperty("--topbar-h", `${tb.offsetHeight}px`);
+    });
+
+    $("sessionList").addEventListener("click", (e) => {
+      if (e.target.closest("#btnLoadMoreSessions")) {
+        state.listVisibleLimit += 80;
+        renderSessionList();
+        return;
+      }
+      const item = e.target.closest(".session-item");
+      if (item && item.dataset.id) selectSession(Number(item.dataset.id));
+    });
+
     $("togglePwBtn").addEventListener("click", () => {
       const inp = $("passwordInput");
       const show = inp.type === "password";
@@ -788,17 +1227,41 @@
         $("blineTabs").querySelectorAll(".tab-pill").forEach((b) => b.classList.remove("active"));
         btn.classList.add("active");
         state.businessLineFilter = btn.dataset.bline;
+        state.listVisibleLimit = 80;
         renderSessionList();
       });
     });
 
+    let searchTimer = null;
     $("searchInput").addEventListener("input", (e) => {
       state.searchQuery = e.target.value;
-      renderSessionList();
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => { state.listVisibleLimit = 80; renderSessionList(); }, 150);
     });
 
+    if ($("monthFilter")) {
+      $("monthFilter").addEventListener("change", (e) => {
+        state.monthFilter = e.target.value;
+        state.listVisibleLimit = 80;
+        renderSessionList();
+      });
+    }
+    if ($("hostFilter")) {
+      $("hostFilter").addEventListener("change", (e) => {
+        state.hostFilter = e.target.value;
+        state.listVisibleLimit = 80;
+        renderSessionList();
+      });
+    }
+
     $("btnJumpToday").addEventListener("click", () => {
-      jumpSidebarToToday(true);
+      const curYm = getLocalTodayStr().slice(0, 7);
+      if (state.monthFilter && state.monthFilter !== "__recent__" && state.monthFilter !== curYm) {
+        state.monthFilter = "__recent__";
+        if ($("monthFilter")) $("monthFilter").value = "__recent__";
+        renderSessionList();
+      }
+      requestAnimationFrame(() => jumpSidebarToToday(true));
       toast(`已定位到今天（${getLocalTodayStr()}）`);
     });
 
@@ -812,8 +1275,13 @@
       btn.addEventListener("click", () => {
         $("detailTabs").querySelectorAll(".sub-tab").forEach((b) => b.classList.remove("active"));
         btn.classList.add("active");
+        state.activeDetailTab = btn.dataset.tab;
         document.querySelectorAll(".tab-pane").forEach((p) => p.classList.add("hidden"));
         $("pane-" + btn.dataset.tab).classList.remove("hidden");
+        if (state.activeSessionId) {
+          const full = state.details[String(state.activeSessionId)];
+          if (full) ensureTabRendered(btn.dataset.tab, full, state.activeSessionId);
+        }
         if (btn.dataset.tab === "materials" && !state.transcripts && state.meta.include_transcripts) {
           loadTranscriptsInBackground();
         }
@@ -825,10 +1293,51 @@
       toast("已复制复盘摘要");
     });
 
+    const switchAnalyticsTab = (tabName) => {
+      state.analyticsTab = tabName;
+      $("analyticsSubTabs").querySelectorAll(".sub-tab").forEach((b) => b.classList.toggle("active", b.dataset.antab === tabName));
+      ["speakers", "refunds", "topics", "monthly"].forEach((k) => {
+        const el = $("anPane-" + k);
+        if (el) el.classList.toggle("hidden", k !== tabName);
+      });
+      if (tabName === "monthly") renderMonthlySummary();
+    };
+
     $("btnAnalytics").addEventListener("click", () => {
+      state.analyticsMonth = state.monthFilter;
+      state.analyticsHost = state.hostFilter;
+      if ($("analyticsMonthFilter")) $("analyticsMonthFilter").value = state.analyticsMonth;
+      if ($("analyticsHostFilter")) $("analyticsHostFilter").value = state.analyticsHost;
       $("modalAnalytics").classList.remove("hidden");
+      switchAnalyticsTab("speakers");
       renderAnalytics();
     });
+
+    if ($("btnMonthlySummary")) {
+      $("btnMonthlySummary").addEventListener("click", () => {
+        state.analyticsMonth = state.monthFilter === "__recent__" ? getPrevMonthStr() : state.monthFilter;
+        state.analyticsHost = state.hostFilter;
+        if ($("analyticsMonthFilter")) $("analyticsMonthFilter").value = state.analyticsMonth;
+        if ($("analyticsHostFilter")) $("analyticsHostFilter").value = state.analyticsHost;
+        $("modalAnalytics").classList.remove("hidden");
+        switchAnalyticsTab("monthly");
+        renderAnalytics();
+      });
+    }
+
+    if ($("analyticsMonthFilter")) {
+      $("analyticsMonthFilter").addEventListener("change", (e) => {
+        state.analyticsMonth = e.target.value;
+        renderAnalytics();
+      });
+    }
+    if ($("analyticsHostFilter")) {
+      $("analyticsHostFilter").addEventListener("change", (e) => {
+        state.analyticsHost = e.target.value;
+        renderAnalytics();
+      });
+    }
+
     document.querySelectorAll("[data-close]").forEach((btn) => {
       btn.addEventListener("click", () => $(btn.dataset.close).classList.add("hidden"));
     });
@@ -841,12 +1350,7 @@
       });
     });
     $("analyticsSubTabs").querySelectorAll(".sub-tab").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        $("analyticsSubTabs").querySelectorAll(".sub-tab").forEach((b) => b.classList.remove("active"));
-        btn.classList.add("active");
-        state.analyticsTab = btn.dataset.antab;
-        ["speakers", "refunds", "topics"].forEach((k) => $("anPane-" + k).classList.toggle("hidden", k !== state.analyticsTab));
-      });
+      btn.addEventListener("click", () => switchAnalyticsTab(btn.dataset.antab));
     });
   }
 
