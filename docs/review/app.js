@@ -380,11 +380,14 @@
     }
 
     const isNurtureHero = s.business_line === "nurture";
+    const mkTwinMatch = String(s.notes || "").match(/\[MK双房合并\][^\n|]*/);
+    const mkTwinNote = mkTwinMatch ? mkTwinMatch[0].trim() : "";
     $("heroTags").innerHTML = `
       <span class="tag ${bm.cls}">${bm.label}</span>
       <span class="tag tag-amber">${modeLabel}</span>
       ${!isNurtureHero && s.channels_account ? `<span class="tag tag-blue">📺 ${esc(s.channels_account)}</span>` : ""}
       ${s.mk_live_id ? `<span class="tag">MK ID: ${esc(s.mk_live_id)}</span>` : ""}
+      ${mkTwinNote ? `<span class="tag tag-green">🔗 MK双房合并</span>` : ""}
       ${!isNurtureHero && s.channels_live_id ? `<span class="tag">视频号 ID: ${esc(s.channels_live_id)}</span>` : ""}
       ${heroRefundTag}
     `;
@@ -440,6 +443,7 @@
       ${refundAlertBadge(mk.refund_alert, mk.refund_rate, mk.refund_count || 0, "MK ")}
     `;
     $("mkNurtureStrip").innerHTML = `
+      ${mkTwinNote ? `<span style="width:100%;color:#0f766e;font-weight:600;">🔗 ${esc(mkTwinNote)}</span>` : ""}
       <span>出勤率: <b>${esc(mk.attend_rate || "-")}</b></span>
       <span>完看率: <b>${esc(mk.finish_rate || "-")}</b></span>
       <span>整体完看: <b>${esc(mk.overall_finish_rate || "-")}</b></span>
