@@ -43,6 +43,10 @@ DEFAULT_SHEET_ID = "AEFsFrm"
 DEFAULT_PRO_WORKBOOK_ID = "EpGBa2Lm8azZ5n4nFwmY4KDkWgN7R35y"   # 专业课直播汇总表
 DEFAULT_GRID_WORKBOOK_ID = "2Amq4vjg89gjdp9pSmqQqAv5V3kdP0wQ"  # 咨询师之家直播时间表（新版）
 DEFAULT_SUPPLEMENT_START_DATE = "2026-11-01"                    # 补充表补录起始日期（涵盖 2026年11月 及之后）
+DEFAULT_TOPHUB_ICS_URL = (
+    "https://tophub.today/calendar/webcal/"
+    "MDBkYjZyYlFxd2F2MVc2MFdjMVFpR1BTSmxjVlJuTDNpdFNjTC9zNGp6YTdJVnRWbGw4Z0Yvd0NxSFAyRXR1QmpPWG5NeWYzN0tGNmk2VzRwQ0U=.ics"
+)
 DEFAULT_SOURCE_URL = (
     "https://alidocs.dingtalk.com/i/nodes/MNDoBb60VLrYNqLqInx6PzPA8lemrZQ3"
     "?utm_scene=person_space&iframeQuery=viewId%3Dc9vuiLa%26sheetId%3DAEFsFrm"
@@ -1774,11 +1778,234 @@ def generate_ics(events: List[Dict[str, Any]], cal_name: str = "直播排期日�
     return "\r\n".join(lines) + "\r\n"
 
 
+# ---------------- TopHub ICS Hotspot Calendar Reader & Deduplicator ----------------
+
+HOTSPOT_CATEGORY_ORDER = {
+    "节气": 0,
+    "农历节日": 1,
+    "公历节日": 2,
+    "国际节日": 3,
+    "品牌日": 4,
+    "展会活动": 5,
+    "互联网科技": 6,
+    "影视上映": 7,
+    "颁奖典礼": 8,
+    "跨境日历": 9,
+    "物候": 10,
+    "天象历": 11,
+    "佛历": 12,
+    "道历": 13,
+    "回历": 14,
+    "纪念日": 15,
+}
+
+
+def _clean_hotspot_title(title: str) -> str:
+    """Clean minor formatting glitches in ICS SUMMARY (e.g. unclosed/mixed brackets, trailing -YYYY)."""
+    s = (title or "").strip()
+    s = s.replace("\\,", ",").replace("\\;", ";").replace("\\n", " ")
+    # Normalize mixed/broken parentheses around years: `(1980）`, `{1949)`, `（1913`, `-1955`
+    s = re.sub(r"[（({]\s*(前?\d{2,4})\s*[）)}]?", r"（\1）", s)
+    s = re.sub(r"[-—–]\s*(\d{4})\s*$", r"（\1）", s)
+    # Close stray unmatched open bracket
+    if s.count("（") > s.count("）"):
+        s += "）"
+    if s.count("(") > s.count(")"):
+        s += ")"
+    return s.strip()
+
+
+def _canonical_hotspot_key(title: str) -> str:
+    """Produce a normalized comparison key to merge duplicate/near-duplicate holidays & anniversaries."""
+    s = _clean_hotspot_title(title).lower()
+    # Remove parenthetical years like （1818）, (1941), （前30）
+    s = re.sub(r"[（(]\s*前?\d{2,4}[^）)]*[）)]", "", s)
+    s = re.sub(r"[“”\"'‘’《》【】\[\]（）()·—–\-:：、，,\s]+", "", s)
+    # Normalize common Chinese festival & anniversary synonyms (never merge 诞辰 with 逝世!)
+    synonyms = [
+        ("双十一购物狂欢节", "双11"),
+        ("双十一购物节", "双11"),
+        ("双十一", "双11"),
+        ("双十二购物狂欢节", "双12"),
+        ("双十二购物节", "双12"),
+        ("双十二", "双12"),
+        ("老年人", "老人"),
+        ("三八妇女", "妇女"),
+        ("六一儿童", "儿童"),
+        ("五一劳动", "劳动"),
+        ("五四青年", "青年"),
+        ("环境保护", "环境"),
+        ("缅怀大屠杀受难者", "大屠杀"),
+        ("晚晴", "晚清"),
+        ("诞辰纪念", "诞辰"),
+        ("生日", "诞辰"),
+        ("诞生", "诞辰"),
+        ("出生", "诞辰"),
+        ("逝世纪念", "逝世"),
+        ("爵士", ""),
+        ("四大天王之一", "天王"),
+    ]
+    for src, dst in synonyms:
+        s = s.replace(src, dst)
+    # Normalize truncated trailing `出` (e.g. `Facebook的创始人马克·扎克伯格出` -> `...诞辰`)
+    if len(s) >= 8 and s.endswith("出"):
+        s = s[:-1] + "诞辰"
+    # Normalize `...大地震祭` -> `...大地震纪念`
+    if len(s) >= 4 and s.endswith("祭"):
+        s = s[:-1] + "纪念"
+    # Remove filler particle `的` inside long anniversary descriptions
+    if len(s) >= 8:
+        s = s.replace("的", "")
+    # Strip generic international/national prefixes & trailing 节/日 suffixes for matching
+    for prefix in ("国际", "世界", "全国", "全人类", "国家", "中国"):
+        if s.startswith(prefix) and len(s) > len(prefix) + 1:
+            s = s[len(prefix) :]
+    for suffix in ("购物狂欢节", "购物节", "狂欢节", "国际纪念日", "纪念日", "公祭日", "节", "日"):
+        if s.endswith(suffix) and len(s) > len(suffix) + 1:
+            s = s[: -len(suffix)]
+    return s
+
+
+def _hotspots_are_duplicate(k1: str, k2: str, cat1: str, cat2: str) -> bool:
+    """Return True if two same-day canonical hotspot keys represent the same event."""
+    if not k1 or not k2:
+        return False
+    if k1 == k2:
+        return True
+    # Guard: never merge someone's birth (诞辰) with their death (逝世) on the same date!
+    if ("诞辰" in k1 and "逝世" in k2) or ("逝世" in k1 and "诞辰" in k2):
+        return False
+    short_len = min(len(k1), len(k2))
+    long_len = max(len(k1), len(k2))
+    if short_len >= 4 and (k1 in k2 or k2 in k1):
+        # Allow substring merge within same category (e.g. `马克思诞辰` inside `德国政治家马克思诞辰`)
+        # or across categories only when lengths are close (avoid merging `奥林匹克` into `奥林匹克博物馆正式开馆`)
+        if cat1 == cat2 or long_len <= short_len * 2:
+            return True
+    # For same-day anniversaries (纪念日), catch reordered words / 1-char typos / truncated duplicates
+    if cat1 == "纪念日" and cat2 == "纪念日" and short_len >= 7:
+        from difflib import SequenceMatcher
+
+        # Exact/near multiset match catches word-order swaps like `周杰伦发布...` vs `周杰伦...发布`
+        if SequenceMatcher(None, sorted(k1), sorted(k2)).ratio() >= 0.90:
+            # Verify they aren't two distinct people sharing a profession prefix
+            if SequenceMatcher(None, k1, k2).ratio() >= 0.62:
+                return True
+        # Strong shared leading prefix (e.g. `刘翔以12秒91...`)
+        common_prefix = 0
+        for a, b in zip(k1, k2):
+            if a == b:
+                common_prefix += 1
+            else:
+                break
+        if common_prefix >= 7 and any(ch.isdigit() for ch in k1[:common_prefix]):
+            return True
+    return False
+
+
+def _choose_preferred_hotspot_title(
+    cat_a: str, title_a: str, cat_b: str, title_b: str
+) -> Tuple[str, str]:
+    """Choose the cleaner category & title when merging two duplicate hotspots."""
+    best_cat = (
+        cat_a
+        if HOTSPOT_CATEGORY_ORDER.get(cat_a, 99) <= HOTSPOT_CATEGORY_ORDER.get(cat_b, 99)
+        else cat_b
+    )
+    if best_cat == "纪念日":
+        # Prefer non-truncated title with year `(YYYY)` and `诞辰` over `生日`, avoiding typo `晚晴`
+        def score_mem(t: str) -> Tuple[int, int, int, int, int]:
+            has_year = 1 if re.search(r"（前?\d{2,4}）", t) else 0
+            not_trunc = 0 if t.endswith("出") else 1
+            no_typo = 0 if "晚晴" in t else 1
+            prefer_formal = 1 if ("诞辰" in t or "逝世" in t) else 0
+            return (not_trunc, no_typo, has_year, prefer_formal, len(t))
+
+        best_title = title_a if score_mem(title_a) >= score_mem(title_b) else title_b
+        return best_cat, best_title
+
+    # For holidays/festivals/solar terms, prefer crisp standard names (avoid `祭` when `纪念日` exists)
+    if title_a.endswith("祭") and title_b.endswith("纪念日"):
+        return best_cat, title_b
+    if title_b.endswith("祭") and title_a.endswith("纪念日"):
+        return best_cat, title_a
+    best_title = title_a if len(title_a) <= len(title_b) else title_b
+    return best_cat, best_title
+
+
+def parse_tophub_ics(ics_text: str) -> Dict[str, List[Dict[str, str]]]:
+    """Parse TopHub `.ics` text into date-keyed deduplicated hotspot items: {'YYYY-MM-DD': [{'c': cat, 't': title}]}."""
+    unfolded = re.sub(r"\r?\n[ \t]", "", ics_text or "")
+    raw_by_date: Dict[str, List[Tuple[str, str]]] = {}
+
+    for block in re.findall(r"BEGIN:VEVENT(.*?)END:VEVENT", unfolded, re.S):
+        m_dt = re.search(r"DTSTART(?:;[^:\r\n]*)?:(\d{8})", block)
+        m_sm = re.search(r"SUMMARY(?:;[^:\r\n]*)?:([^\r\n]+)", block)
+        if not (m_dt and m_sm):
+            continue
+        raw_d = m_dt.group(1)
+        date_key = f"{raw_d[:4]}-{raw_d[4:6]}-{raw_d[6:8]}"
+        title = _clean_hotspot_title(m_sm.group(1))
+        if not title:
+            continue
+
+        cat = "热点"
+        m_ds = re.search(r"DESCRIPTION(?:;[^:\r\n]*)?:([^\r\n]+)", block)
+        if m_ds:
+            m_cat = re.search(r"分类[：:]\s*([^\s\\,;]+)", m_ds.group(1))
+            if m_cat:
+                cat = m_cat.group(1).strip()
+
+        raw_by_date.setdefault(date_key, []).append((cat, title))
+
+    deduped_by_date: Dict[str, List[Dict[str, str]]] = {}
+    for date_key, entries in sorted(raw_by_date.items()):
+        # Sort by category priority first, then shorter cleaner festival title before verbose duplicates
+        entries.sort(key=lambda x: (HOTSPOT_CATEGORY_ORDER.get(x[0], 99), len(x[1]), x[1]))
+        kept: List[Tuple[str, str, str]] = []  # (cat, title, canonical_key)
+        for cat, title in entries:
+            key = _canonical_hotspot_key(title)
+            if not key:
+                continue
+            merged = False
+            for idx, (k_cat, k_title, k_key) in enumerate(kept):
+                if _hotspots_are_duplicate(key, k_key, cat, k_cat):
+                    best_cat, best_title = _choose_preferred_hotspot_title(k_cat, k_title, cat, title)
+                    kept[idx] = (best_cat, best_title, _canonical_hotspot_key(best_title))
+                    merged = True
+                    break
+            if not merged:
+                kept.append((cat, title, key))
+
+        if kept:
+            deduped_by_date[date_key] = [{"c": c, "t": t} for c, t, _ in kept]
+
+    return deduped_by_date
+
+
+def fetch_tophub_hotspots(ics_url: str, timeout: int = 20) -> Dict[str, List[Dict[str, str]]]:
+    """Download and parse TopHub ICS feed gracefully."""
+    if not ics_url:
+        return {}
+    req = urllib.request.Request(
+        ics_url,
+        headers={
+            "User-Agent": "Mozilla/5.0 (compatible; LivestreamCalendarSync/1.0)",
+            "Accept": "text/calendar, text/plain, */*",
+        },
+        method="GET",
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        text = resp.read().decode("utf-8", errors="replace")
+    return parse_tophub_ics(text)
+
+
 def compute_content_hash(
     events: List[Dict[str, Any]],
     source_mode: str,
     source_url: str,
     has_live_trigger: bool = False,
+    hotspots: Optional[Dict[str, List[Dict[str, str]]]] = None,
 ) -> str:
     canonical = json.dumps(
         {
@@ -1786,6 +2013,7 @@ def compute_content_hash(
             "sourceUrl": source_url,
             "hasLiveTrigger": has_live_trigger,
             "events": events,
+            "hotspots": hotspots or {},
         },
         ensure_ascii=False,
         sort_keys=True,
@@ -1810,6 +2038,22 @@ def run_crypto_helper(mode: str, text: str, password: str) -> str:
     return proc.stdout
 
 
+def load_previous_hotspots(out_dir: Path, password: str) -> Dict[str, List[Dict[str, str]]]:
+    """Preserve past-date hotspots across rolling TopHub feed updates."""
+    enc_path = out_dir / "data" / "schedule.enc.json"
+    json_path = out_dir / "data" / "schedule.json"
+    try:
+        if password and enc_path.exists():
+            prev = json.loads(run_crypto_helper("decrypt", enc_path.read_text(encoding="utf-8"), password))
+            return dict(prev.get("hotspots") or {})
+        if json_path.exists():
+            prev = json.loads(json_path.read_text(encoding="utf-8"))
+            return dict(prev.get("hotspots") or {})
+    except Exception:
+        pass
+    return {}
+
+
 def write_outputs(
     events: List[Dict[str, Any]],
     out_dir: Path,
@@ -1818,6 +2062,7 @@ def write_outputs(
     password: str = "",
     force: bool = False,
     live_sync_config: Optional[Dict[str, str]] = None,
+    hotspots: Optional[Dict[str, List[Dict[str, str]]]] = None,
 ) -> bool:
     """Write encrypted or plaintext calendar data. Returns True if files were updated."""
     data_dir = out_dir / "data"
@@ -1827,8 +2072,11 @@ def write_outputs(
     enc_path = data_dir / "schedule.enc.json"
     ics_path = out_dir / "calendar.ics"
 
+    hotspots_clean = hotspots or {}
     has_live_trigger = bool(live_sync_config and live_sync_config.get("token"))
-    content_hash = compute_content_hash(events, source_mode, source_url, has_live_trigger=has_live_trigger)
+    content_hash = compute_content_hash(
+        events, source_mode, source_url, has_live_trigger=has_live_trigger, hotspots=hotspots_clean
+    )
 
     if password:
         # Remove any leftover plaintext artifacts so secrets never leak to public Pages
@@ -1858,8 +2106,10 @@ def write_outputs(
                 "total": len(events),
                 "conflicts": sum(1 for e in events if e["isConflict"]),
                 "anomalies": sum(1 for e in events if e["hasAnomaly"]),
+                "hotspotDays": len(hotspots_clean),
             },
             "events": events,
+            "hotspots": hotspots_clean,
         }
         # Only embed live-trigger token INSIDE the AES-256-GCM encrypted payload (never in plaintext!)
         if has_live_trigger and live_sync_config:
@@ -1894,8 +2144,10 @@ def write_outputs(
             "total": len(events),
             "conflicts": sum(1 for e in events if e["isConflict"]),
             "anomalies": sum(1 for e in events if e["hasAnomaly"]),
+            "hotspotDays": len(hotspots_clean),
         },
         "events": events,
+        "hotspots": hotspots_clean,
     }
 
     json_text = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
@@ -1990,6 +2242,21 @@ def main() -> int:
         else None
     )
 
+    # Fetch TopHub ICS hotspot calendar (preserving earlier dates across rolling window)
+    hotspots = load_previous_hotspots(out_dir, password)
+    tophub_url = os.getenv("TOPHUB_ICS_URL", DEFAULT_TOPHUB_ICS_URL).strip()
+    if tophub_url and args.csv is None:
+        try:
+            fresh_hotspots = fetch_tophub_hotspots(tophub_url)
+            hotspots.update(fresh_hotspots)
+            # Keep hotspots from supplement_start onwards so payload stays crisp
+            if supplement_start:
+                hotspots = {d: v for d, v in hotspots.items() if d >= supplement_start}
+            total_hs = sum(len(v) for v in hotspots.values())
+            print(f"[info] TopHub 热点日历同步成功：覆盖 {len(hotspots)} 天，去重后共 {total_hs} 条热点")
+        except Exception as exc:
+            print(f"[warn] 拉取 TopHub 热点日历失败（保留已有缓存）: {exc}", file=sys.stderr)
+
     changed = write_outputs(
         events,
         out_dir,
@@ -1998,6 +2265,7 @@ def main() -> int:
         password=password,
         force=args.force,
         live_sync_config=live_sync_cfg,
+        hotspots=hotspots,
     )
 
     # Always write lightweight non-sensitive check timestamp for Pages deploy (not committed to git)
