@@ -54,6 +54,7 @@ jobs:
           DINGTALK_SHEET_ID: ${{ vars.DINGTALK_SHEET_ID || 'AEFsFrm' }}
           DINGTALK_PRO_WORKBOOK_ID: ${{ vars.DINGTALK_PRO_WORKBOOK_ID || 'EpGBa2Lm8azZ5n4nFwmY4KDkWgN7R35y' }}
           DINGTALK_GRID_WORKBOOK_ID: ${{ vars.DINGTALK_GRID_WORKBOOK_ID || '2Amq4vjg89gjdp9pSmqQqAv5V3kdP0wQ' }}
+          TOPHUB_ICS_URL: ${{ vars.TOPHUB_ICS_URL || 'https://tophub.today/calendar/webcal/MDBkYjZyYlFxd2F2MVc2MFdjMVFpR1BTSmxjVlJuTDNpdFNjTC9zNGp6YTdJVnRWbGw4Z0Yvd0NxSFAyRXR1QmpPWG5NeWYzN0tGNmk2VzRwQ0U=.ics' }}
           DINGTALK_SOURCE_URL: ${{ vars.DINGTALK_SOURCE_URL || 'https://alidocs.dingtalk.com/i/nodes/MNDoBb60VLrYNqLqInx6PzPA8lemrZQ3?utm_scene=person_space&iframeQuery=viewId%3Dc9vuiLa%26sheetId%3DAEFsFrm' }}
         run: |
           if [ -n "$DINGTALK_APP_KEY" ] && [ -n "$DINGTALK_APP_SECRET" ]; then
