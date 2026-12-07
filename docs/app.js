@@ -3,6 +3,76 @@
 
   const PASS_STORAGE_KEY = "livestream_cal_pass_v1";
   const HOTSPOT_CATS_STORAGE_KEY = "livestream_cal_hotspot_cats_v1";
+  const UMAMI_SCRIPT_URL = "https://cloud.umami.is/script.js";
+  const UMAMI_WEBSITE_ID = "0d8144a6-9d60-4c88-bbb0-edf3b2dca111";
+  const UMAMI_DOMAIN = "yangziyuan907-rgb.github.io";
+
+  let _analyticsInjected = false;
+  const _analyticsQueue = [];
+
+  function isAnalyticsDisabled() {
+    try {
+      return localStorage.getItem("umami.disabled") === "1";
+    } catch {
+      return false;
+    }
+  }
+
+  function handleSelfExcludeParam() {
+    try {
+      const url = new URL(window.location.href);
+      const flag = url.searchParams.get("me");
+      if (flag !== "1" && flag !== "0") return;
+      if (flag === "1") {
+        localStorage.setItem("umami.disabled", "1");
+        showToast("已开启本机隐身：此设备的访问不再计入后台统计");
+      } else {
+        localStorage.removeItem("umami.disabled");
+        showToast("已关闭本机隐身：此设备恢复计入后台统计");
+      }
+      url.searchParams.delete("me");
+      window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+    } catch {
+      // ignore URL or storage restrictions
+    }
+  }
+
+  function ensureAnalyticsLoaded() {
+    if (_analyticsInjected || isAnalyticsDisabled()) return;
+    if (window.location.hostname !== UMAMI_DOMAIN) return;
+    _analyticsInjected = true;
+    const s = document.createElement("script");
+    s.defer = true;
+    s.src = UMAMI_SCRIPT_URL;
+    s.setAttribute("data-website-id", UMAMI_WEBSITE_ID);
+    s.setAttribute("data-domains", UMAMI_DOMAIN);
+    s.onload = () => {
+      if (window.umami && typeof window.umami.track === "function") {
+        while (_analyticsQueue.length) {
+          const [evName, evData] = _analyticsQueue.shift();
+          try {
+            window.umami.track(evName, evData);
+          } catch {
+            // never disrupt UI
+          }
+        }
+      }
+    };
+    document.head.appendChild(s);
+  }
+
+  function trackUsage(eventName, eventData) {
+    if (isAnalyticsDisabled() || window.location.hostname !== UMAMI_DOMAIN) return;
+    if (window.umami && typeof window.umami.track === "function") {
+      try {
+        window.umami.track(eventName, eventData);
+      } catch {
+        // ignore
+      }
+      return;
+    }
+    if (_analyticsQueue.length < 20) _analyticsQueue.push([eventName, eventData]);
+  }
 
   const HOTSPOT_CATEGORY_ORDER = [
     "节气", "农历节日", "公历节日", "国际节日",
@@ -364,8 +434,13 @@
     if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return;
     const { stripItems } = getDayHotspots(dateKey);
     if (!stripItems.length) return;
-    if (state.expandedHotspotDates.has(dateKey)) state.expandedHotspotDates.delete(dateKey);
-    else state.expandedHotspotDates.add(dateKey);
+    const expanding = !state.expandedHotspotDates.has(dateKey);
+    if (expanding) {
+      state.expandedHotspotDates.add(dateKey);
+      trackUsage("expand_hotspot");
+    } else {
+      state.expandedHotspotDates.delete(dateKey);
+    }
 
     document.querySelectorAll(`[data-hotspot-slot="${dateKey}"]`).forEach((el) => {
       const mode = el.getAttribute("data-hotspot-mode");
@@ -619,13 +694,16 @@
     if (btn) btn.setAttribute("aria-expanded", "false");
   }
 
-  function showAppWithData(data) {
+  function showAppWithData(data, unlockMethod = "auto") {
     state.meta = data.meta || {};
     state.events = data.events || [];
     state.liveSync = data.liveSync || null;
     initHotspotState(data.hotspots || {});
     document.getElementById("lockScreen").classList.add("hidden");
     document.getElementById("appShell").classList.remove("hidden");
+
+    ensureAnalyticsLoaded();
+    trackUsage("unlock_calendar", { method: unlockMethod });
 
     const encMode = Boolean(state.isEncryptedMode || state.meta.encrypted);
     document.getElementById("encBadge").classList.toggle("hidden", !encMode);
@@ -1211,6 +1289,7 @@
     a.download = "直播排期日历.ics";
     a.click();
     URL.revokeObjectURL(url);
+    trackUsage("download_ics");
     showToast(`已导出 ${list.length} 场排期到 直播排期日历.ics`);
   }
 
@@ -1354,7 +1433,7 @@
         if (remember) localStorage.setItem(PASS_STORAGE_KEY, pw);
         else localStorage.removeItem(PASS_STORAGE_KEY);
         document.getElementById("passwordInput").value = "";
-        showAppWithData(data);
+        showAppWithData(data, "password");
         showToast(remember ? "解锁成功，本机已记住密码（下次打开直接进入）" : "解锁成功");
       } catch (err) {
         errEl.textContent = err.message && err.message.includes("Web Crypto")
@@ -1385,6 +1464,7 @@
       btn.addEventListener("click", () => {
         state.view = btn.dataset.view;
         document.querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+        trackUsage("switch_view", { view: state.view });
         render();
         scrollToTodayCell(false);
       });
@@ -1431,6 +1511,7 @@
         } else if (mode === "none") {
           state.selectedHotspotCats = new Set();
         }
+        trackUsage("filter_hotspot", { preset: mode });
         saveHotspotPrefs();
         renderHotspotFilterControl();
         render();
@@ -1657,6 +1738,7 @@
     btn.disabled = true;
     btn.classList.add("spinning");
     if (label) label.textContent = "连接中…";
+    trackUsage("manual_refresh");
 
     const prevSyncedAt = state.meta.syncedAt || "";
     const prevHash = state.meta.contentHash || "";
@@ -1757,6 +1839,7 @@
   }
 
   initTheme();
+  handleSelfExcludeParam();
   bindEvents();
   loadSchedule();
 })();
