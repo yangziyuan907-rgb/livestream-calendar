@@ -2,6 +2,35 @@
   "use strict";
 
   const PASS_STORAGE_KEY = "livestream_cal_pass_v1";
+  const HOTSPOT_CATS_STORAGE_KEY = "livestream_cal_hotspot_cats_v1";
+
+  const HOTSPOT_CATEGORY_ORDER = [
+    "节气", "农历节日", "公历节日", "国际节日",
+    "品牌日", "展会活动", "互联网科技", "影视上映",
+    "颁奖典礼", "跨境日历", "物候", "天象历",
+    "佛历", "道历", "回历", "纪念日",
+  ];
+
+  const HOTSPOT_FESTIVAL_PRESET = new Set(["节气", "农历节日", "公历节日", "国际节日"]);
+
+  const HOTSPOT_CAT_TONE = {
+    "节气": "hs-tone-rose",
+    "农历节日": "hs-tone-rose",
+    "国际节日": "hs-tone-rose",
+    "公历节日": "hs-tone-green",
+    "物候": "hs-tone-green",
+    "纪念日": "hs-tone-cyan",
+    "颁奖典礼": "hs-tone-cyan",
+    "影视上映": "hs-tone-cyan",
+    "展会活动": "hs-tone-cyan",
+    "品牌日": "hs-tone-cyan",
+    "互联网科技": "hs-tone-blue",
+    "佛历": "hs-tone-amber",
+    "道历": "hs-tone-amber",
+    "回历": "hs-tone-amber",
+    "天象历": "hs-tone-amber",
+    "跨境日历": "hs-tone-amber",
+  };
 
   const TYPE_COLOR_MAP = {
     "专业课": 0,           // 原表珊瑚粉红 #f2c2be
@@ -128,14 +157,91 @@
     "2027-10-19": "重阳节",
   };
 
+  function getHotspotTone(cat) {
+    return HOTSPOT_CAT_TONE[cat] || "hs-tone-slate";
+  }
+
+  function canonicalHotspotKey(title) {
+    let s = String(title || "").trim().toLowerCase();
+    s = s.replace(/[（({]\s*前?\d{2,4}[^）)}]*[）)}]?/g, "");
+    s = s.replace(/[“”"'‘’《》【】\[\]（）()·—–\-:：、，,\s]+/g, "");
+    const synonyms = [
+      ["双十一购物狂欢节", "双11"],
+      ["双十一购物节", "双11"],
+      ["双十一", "双11"],
+      ["双十二购物狂欢节", "双12"],
+      ["双十二购物节", "双12"],
+      ["双十二", "双12"],
+      ["老年人", "老人"],
+      ["三八妇女", "妇女"],
+      ["六一儿童", "儿童"],
+      ["五一劳动", "劳动"],
+      ["五四青年", "青年"],
+      ["环境保护", "环境"],
+    ];
+    for (const [src, dst] of synonyms) s = s.replaceAll(src, dst);
+    for (const prefix of ["国际", "世界", "全国", "全人类", "国家", "中国"]) {
+      if (s.startsWith(prefix) && s.length > prefix.length + 1) {
+        s = s.slice(prefix.length);
+        break;
+      }
+    }
+    for (const suffix of ["购物狂欢节", "购物节", "狂欢节", "国际纪念日", "纪念日", "公祭日", "节", "日"]) {
+      if (s.endsWith(suffix) && s.length > suffix.length + 1) {
+        s = s.slice(0, -suffix.length);
+        break;
+      }
+    }
+    return s;
+  }
+
   function getDateHolidayInfo(dateKey) {
     const stat = CHINA_STATUTORY_HOLIDAYS[dateKey] || null;
     const fest = YEARLY_FESTIVALS[dateKey] || FIXED_FESTIVALS_MD[dateKey.slice(5)] || "";
     return { stat, fest };
   }
 
+  function getBuiltInHolidayKeys(dateKey) {
+    const { stat, fest } = getDateHolidayInfo(dateKey);
+    const keys = new Set();
+    if (stat && stat.kind === "off" && stat.name && !stat.name.endsWith("休")) {
+      const k = canonicalHotspotKey(stat.name);
+      if (k) keys.add(k);
+    }
+    if (fest) {
+      const k = canonicalHotspotKey(fest);
+      if (k) keys.add(k);
+    }
+    return keys;
+  }
+
+  function getDayHotspots(dateKey) {
+    const raw = (state.hotspots && state.hotspots[dateKey]) || [];
+    if (!raw.length || !state.selectedHotspotCats.size) {
+      return { solarTerm: null, stripItems: [], allItems: [] };
+    }
+    const enabled = raw.filter((item) => state.selectedHotspotCats.has(item.c));
+    if (!enabled.length) {
+      return { solarTerm: null, stripItems: [], allItems: [] };
+    }
+    const solarTerm = enabled.find((item) => item.c === "节气") || null;
+    const builtinKeys = getBuiltInHolidayKeys(dateKey);
+    const seenStrip = new Set();
+    const stripItems = [];
+    for (const item of enabled) {
+      if (item === solarTerm) continue;
+      const key = canonicalHotspotKey(item.t);
+      if (key && builtinKeys.has(key)) continue;
+      if (key && seenStrip.has(key)) continue;
+      if (key) seenStrip.add(key);
+      stripItems.push(item);
+    }
+    return { solarTerm, stripItems, allItems: enabled };
+  }
+
   function renderHolidayBadges(dateKey) {
     const { stat, fest } = getDateHolidayInfo(dateKey);
+    const { solarTerm } = getDayHotspots(dateKey);
     let html = "";
     if (stat) {
       const cls = stat.kind === "off" ? "holiday-off" : "holiday-work";
@@ -147,7 +253,44 @@
     if (fest) {
       html += `<span class="holiday-tag holiday-festival" title="${escapeHtml(fest)}">${escapeHtml(fest)}</span>`;
     }
+    if (solarTerm) {
+      html += `<span class="holiday-tag holiday-solar" data-open-hotspot="${escapeHtml(dateKey)}" title="节气：${escapeHtml(solarTerm.t)}（点击查看当日热点）">${escapeHtml(solarTerm.t)}</span>`;
+    }
     return html;
+  }
+
+  function renderHotspotStrip(dateKey) {
+    const { stripItems } = getDayHotspots(dateKey);
+    if (!stripItems.length) return "";
+    const first = stripItems[0];
+    const rest = stripItems.length - 1;
+    const tone = getHotspotTone(first.c);
+    const previewTip = stripItems.slice(0, 5).map((x) => `[${x.c}] ${x.t}`).join("\n") +
+      (stripItems.length > 5 ? `\n…共 ${stripItems.length} 条（点击查看全部）` : "\n（点击查看当日热点详情）");
+    return `
+      <button type="button" class="hotspot-strip" data-open-hotspot="${escapeHtml(dateKey)}" title="${escapeHtml(previewTip)}">
+        <span class="hotspot-strip-main">
+          <span class="hotspot-dot ${tone}" aria-hidden="true"></span>
+          <span class="hotspot-strip-text">${escapeHtml(first.t)}</span>
+        </span>
+        ${rest > 0 ? `<span class="hotspot-more">+${rest}</span>` : ""}
+      </button>
+    `;
+  }
+
+  function renderHotspotChip(dateKey) {
+    const { stripItems } = getDayHotspots(dateKey);
+    if (!stripItems.length) return "";
+    const first = stripItems[0];
+    const rest = stripItems.length - 1;
+    const tone = getHotspotTone(first.c);
+    return `
+      <button type="button" class="hotspot-chip" data-open-hotspot="${escapeHtml(dateKey)}" title="查看 ${escapeHtml(dateKey)} 全部热点 (${stripItems.length})">
+        <span class="hotspot-dot ${tone}" aria-hidden="true"></span>
+        <span class="hotspot-chip-label">${escapeHtml(first.t)}</span>
+        ${rest > 0 ? `<span style="opacity:0.75;flex-shrink:0;">+${rest}</span>` : ""}
+      </button>
+    `;
   }
 
   const state = {
@@ -158,6 +301,11 @@
     lastCheckedAt: "",
     meta: {},
     events: [],
+    hotspots: {},
+    availableHotspotCats: [],
+    hotspotCatCounts: {},
+    totalHotspotCount: 0,
+    selectedHotspotCats: new Set(),
     view: "month",
     year: new Date().getFullYear(),
     month: new Date().getMonth(),
@@ -273,10 +421,123 @@
     setTimeout(() => document.getElementById("passwordInput").focus(), 30);
   }
 
+  function initHotspotState(hotspots) {
+    state.hotspots = hotspots && typeof hotspots === "object" ? hotspots : {};
+    const counts = {};
+    let total = 0;
+    for (const list of Object.values(state.hotspots)) {
+      if (!Array.isArray(list)) continue;
+      for (const item of list) {
+        if (!item || !item.c || !item.t) continue;
+        counts[item.c] = (counts[item.c] || 0) + 1;
+        total += 1;
+      }
+    }
+    state.hotspotCatCounts = counts;
+    state.totalHotspotCount = total;
+    state.availableHotspotCats = Object.keys(counts).sort((a, b) => {
+      const ia = HOTSPOT_CATEGORY_ORDER.indexOf(a);
+      const ib = HOTSPOT_CATEGORY_ORDER.indexOf(b);
+      return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib) || a.localeCompare(b, "zh-CN");
+    });
+
+    // Default: all categories from the user's primary TopHub link are enabled; remember user's custom toggle
+    let restored = null;
+    try {
+      const raw = localStorage.getItem(HOTSPOT_CATS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && Array.isArray(parsed.selected)) {
+          const known = new Set(Array.isArray(parsed.known) ? parsed.known : []);
+          const next = new Set(parsed.selected.filter((c) => c in counts));
+          // Auto-enable brand-new categories added to the ICS feed later
+          for (const c of state.availableHotspotCats) {
+            if (!known.has(c)) next.add(c);
+          }
+          restored = next;
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+    state.selectedHotspotCats = restored || new Set(state.availableHotspotCats);
+    renderHotspotFilterControl();
+  }
+
+  function saveHotspotPrefs() {
+    try {
+      localStorage.setItem(
+        HOTSPOT_CATS_STORAGE_KEY,
+        JSON.stringify({
+          selected: [...state.selectedHotspotCats],
+          known: state.availableHotspotCats,
+        })
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  function renderHotspotFilterControl() {
+    const wrap = document.getElementById("hotspotFilterWrap");
+    const btn = document.getElementById("hotspotFilterBtn");
+    const label = document.getElementById("hotspotFilterLabel");
+    const grid = document.getElementById("hotspotCatGrid");
+    const foot = document.getElementById("hotspotPopFoot");
+    if (!wrap || !btn || !label || !grid) return;
+
+    const totalCats = state.availableHotspotCats.length;
+    if (!totalCats) {
+      wrap.classList.add("hidden");
+      return;
+    }
+    wrap.classList.remove("hidden");
+
+    const selectedCount = state.selectedHotspotCats.size;
+    if (selectedCount === totalCats) {
+      label.textContent = `热点筛选 (${totalCats})`;
+      btn.classList.remove("active");
+    } else if (selectedCount === 0) {
+      label.textContent = "热点已隐藏";
+      btn.classList.add("active");
+    } else {
+      label.textContent = `热点 (${selectedCount}/${totalCats})`;
+      btn.classList.add("active");
+    }
+
+    grid.innerHTML = state.availableHotspotCats
+      .map((cat) => {
+        const checked = state.selectedHotspotCats.has(cat) ? "checked" : "";
+        const tone = getHotspotTone(cat);
+        const cnt = state.hotspotCatCounts[cat] || 0;
+        return `
+          <label class="hotspot-cat-item">
+            <input type="checkbox" data-hs-cat="${escapeHtml(cat)}" ${checked} />
+            <span class="hs-pill ${tone}">${escapeHtml(cat)}</span>
+            <span class="hotspot-cat-count">${cnt}</span>
+          </label>
+        `;
+      })
+      .join("");
+
+    if (foot) {
+      const days = Object.keys(state.hotspots).length;
+      foot.textContent = `当前默认订阅源涵盖 ${days} 天、共 ${state.totalHotspotCount} 条（重复项已合并）。点击日历中的热点条可展开当日完整详情。`;
+    }
+  }
+
+  function closeHotspotPopover() {
+    const pop = document.getElementById("hotspotPopover");
+    const btn = document.getElementById("hotspotFilterBtn");
+    if (pop) pop.classList.add("hidden");
+    if (btn) btn.setAttribute("aria-expanded", "false");
+  }
+
   function showAppWithData(data) {
     state.meta = data.meta || {};
     state.events = data.events || [];
     state.liveSync = data.liveSync || null;
+    initHotspotState(data.hotspots || {});
     document.getElementById("lockScreen").classList.add("hidden");
     document.getElementById("appShell").classList.remove("hidden");
 
@@ -556,6 +817,7 @@
             </div>
             ${list.length ? `<span class="day-count ${hasConflict ? "has-conflict" : ""}">${list.length}场</span>` : ""}
           </div>
+          ${renderHotspotStrip(key)}
           <div class="day-events">
             ${list.map((e) => eventCardHtml(e, false)).join("")}
           </div>
@@ -622,6 +884,7 @@
                 ${renderHolidayBadges(key)}
               </div>
               <div style="font-weight:400;color:var(--text-muted);font-variant-numeric:tabular-nums;">${d.getMonth() + 1}月${d.getDate()}日</div>
+              ${renderHotspotChip(key) ? `<div style="margin-top:4px;">${renderHotspotChip(key)}</div>` : ""}
             </th>`;
           })
           .join("");
@@ -690,7 +953,7 @@
           const [y, m, d] = dateStr.split("-").map(Number);
           const dtObj = new Date(y, m - 1, d);
           label = `${dateStr} · ${WEEKDAYS[(dtObj.getDay() + 6) % 7]}`;
-          badgesHtml = `${dateStr === todayKey ? '<span class="today-badge">今天</span>' : ""}${renderHolidayBadges(dateStr)}`;
+          badgesHtml = `${dateStr === todayKey ? '<span class="today-badge">今天</span>' : ""}${renderHolidayBadges(dateStr)}${renderHotspotChip(dateStr)}`;
         }
         return `
           <div class="agenda-group" ${dateStr === todayKey ? 'data-is-today="true"' : ""}>
@@ -780,6 +1043,48 @@
       </div>
       ${e.scheduleNote ? `<div class="detail-item"><div class="detail-k">直播时间表补充原文</div><div class="detail-v" style="font-weight:400;font-size:12.5px;line-height:1.55;">${escapeHtml(e.scheduleNote)}</div></div>` : ""}
     `;
+    document.getElementById("modalBackdrop").classList.add("open");
+  }
+
+  function openHotspotModal(dateKey) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return;
+    const [y, m, d] = dateKey.split("-").map(Number);
+    const dtObj = new Date(y, m - 1, d);
+    const weekday = WEEKDAYS[(dtObj.getDay() + 6) % 7];
+    const { stat, fest } = getDateHolidayInfo(dateKey);
+    const { allItems } = getDayHotspots(dateKey);
+    const rawAll = (state.hotspots && state.hotspots[dateKey]) || [];
+    const hiddenCount = Math.max(0, rawAll.length - allItems.length);
+
+    let badges = `<span class="pill">TopHub 热点日历</span>`;
+    if (stat) {
+      badges += `<span class="pill ${stat.kind === "off" ? "danger" : ""}">${stat.kind === "off" ? `法定放假 · ${escapeHtml(stat.name)}` : "法定调休补班"}</span>`;
+    }
+    const allKeys = new Set(allItems.map((x) => canonicalHotspotKey(x.t)));
+    if (fest && !allKeys.has(canonicalHotspotKey(fest))) {
+      badges += `<span class="pill" style="background:rgba(219,39,119,0.12);color:#be185d;border-color:transparent;">${escapeHtml(fest)}</span>`;
+    }
+
+    document.getElementById("modalBadges").innerHTML = badges;
+    document.getElementById("modalTitle").textContent = `${dateKey} · ${weekday} 热点与节点`;
+
+    if (!allItems.length) {
+      document.getElementById("modalBody").innerHTML = `<div class="empty-state" style="padding:24px 12px;">当日暂无已开启分类的热点记录</div>`;
+    } else {
+      document.getElementById("modalBody").innerHTML = `
+        <div class="hotspot-modal-list">
+          ${allItems
+            .map((item) => `
+              <div class="hotspot-modal-row">
+                <span class="hs-pill ${getHotspotTone(item.c)}">${escapeHtml(item.c)}</span>
+                <div class="hotspot-modal-title">${escapeHtml(item.t)}</div>
+              </div>
+            `)
+            .join("")}
+        </div>
+        ${hiddenCount > 0 ? `<div class="hotspot-modal-note">另有 ${hiddenCount} 条因当前分类筛选已隐藏，可在顶部「热点筛选」中开启</div>` : ""}
+      `;
+    }
     document.getElementById("modalBackdrop").classList.add("open");
   }
 
@@ -1020,7 +1325,9 @@
       localStorage.removeItem(PASS_STORAGE_KEY);
       state.activePassword = "";
       state.events = [];
+      state.hotspots = {};
       state.meta = {};
+      closeHotspotPopover();
       showLockScreen("");
       showToast("已退出登录并清除本机记住的密码");
     });
@@ -1043,6 +1350,46 @@
     document.getElementById("inviteFilter").addEventListener("change", (e) => { state.invite = e.target.value; render(); });
     document.getElementById("conflictOnly").addEventListener("change", (e) => { state.conflictOnly = e.target.checked; render(); });
 
+    // TopHub Hotspot Category Filter Popover
+    const hsBtn = document.getElementById("hotspotFilterBtn");
+    const hsPop = document.getElementById("hotspotPopover");
+    if (hsBtn && hsPop) {
+      hsBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const willOpen = hsPop.classList.contains("hidden");
+        hsPop.classList.toggle("hidden", !willOpen);
+        hsBtn.setAttribute("aria-expanded", String(willOpen));
+      });
+      hsPop.addEventListener("click", (e) => e.stopPropagation());
+      hsPop.addEventListener("change", (e) => {
+        const cb = e.target.closest("input[data-hs-cat]");
+        if (!cb) return;
+        const cat = cb.getAttribute("data-hs-cat");
+        if (cb.checked) state.selectedHotspotCats.add(cat);
+        else state.selectedHotspotCats.delete(cat);
+        saveHotspotPrefs();
+        renderHotspotFilterControl();
+        render();
+      });
+      hsPop.addEventListener("click", (e) => {
+        const presetBtn = e.target.closest("[data-hs-preset]");
+        if (!presetBtn) return;
+        const mode = presetBtn.getAttribute("data-hs-preset");
+        if (mode === "all") {
+          state.selectedHotspotCats = new Set(state.availableHotspotCats);
+        } else if (mode === "festivals") {
+          state.selectedHotspotCats = new Set(
+            state.availableHotspotCats.filter((c) => HOTSPOT_FESTIVAL_PRESET.has(c))
+          );
+        } else if (mode === "none") {
+          state.selectedHotspotCats = new Set();
+        }
+        saveHotspotPrefs();
+        renderHotspotFilterControl();
+        render();
+      });
+    }
+
     document.getElementById("resetBtn").addEventListener("click", () => {
       state.search = state.room = state.type = state.ops = state.invite = "";
       state.conflictOnly = false;
@@ -1052,10 +1399,22 @@
       document.getElementById("opsFilter").value = "";
       document.getElementById("inviteFilter").value = "";
       document.getElementById("conflictOnly").checked = false;
+      if (state.availableHotspotCats.length) {
+        state.selectedHotspotCats = new Set(state.availableHotspotCats);
+        saveHotspotPrefs();
+        renderHotspotFilterControl();
+      }
+      closeHotspotPopover();
       render();
     });
 
     document.addEventListener("click", (e) => {
+      if (!e.target.closest("#hotspotFilterWrap")) closeHotspotPopover();
+      const hotspotTarget = e.target.closest("[data-open-hotspot]");
+      if (hotspotTarget) {
+        openHotspotModal(hotspotTarget.getAttribute("data-open-hotspot"));
+        return;
+      }
       const target = e.target.closest("[data-open-id]");
       if (target) openModal(target.getAttribute("data-open-id"));
     });
@@ -1064,7 +1423,12 @@
     document.getElementById("modalBackdrop").addEventListener("click", (e) => {
       if (e.target.id === "modalBackdrop") closeModal();
     });
-    document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeModal(); });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        closeModal();
+        closeHotspotPopover();
+      }
+    });
 
     document.getElementById("downloadIcsBtn").addEventListener("click", downloadFilteredIcs);
 
@@ -1129,6 +1493,7 @@
         state.meta = data.meta || {};
         state.events = data.events || [];
         state.liveSync = data.liveSync || state.liveSync || null;
+        initHotspotState(data.hotspots || {});
         updateHeaderMeta();
         populateFilterControls();
         render();
@@ -1142,6 +1507,7 @@
       const data = await resPlain.json();
       state.meta = data.meta || {};
       state.events = data.events || [];
+      initHotspotState(data.hotspots || {});
       updateHeaderMeta();
       populateFilterControls();
       render();
