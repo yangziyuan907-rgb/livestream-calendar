@@ -241,7 +241,7 @@
 
   function renderHolidayBadges(dateKey) {
     const { stat, fest } = getDateHolidayInfo(dateKey);
-    const { solarTerm } = getDayHotspots(dateKey);
+    const { solarTerm, stripItems } = getDayHotspots(dateKey);
     let html = "";
     if (stat) {
       const cls = stat.kind === "off" ? "holiday-off" : "holiday-work";
@@ -254,21 +254,49 @@
       html += `<span class="holiday-tag holiday-festival" title="${escapeHtml(fest)}">${escapeHtml(fest)}</span>`;
     }
     if (solarTerm) {
-      html += `<span class="holiday-tag holiday-solar" data-open-hotspot="${escapeHtml(dateKey)}" title="节气：${escapeHtml(solarTerm.t)}（点击查看当日热点）">${escapeHtml(solarTerm.t)}</span>`;
+      const toggleAttr = stripItems.length ? ` data-toggle-hotspot="${escapeHtml(dateKey)}"` : "";
+      const tip = stripItems.length
+        ? `节气：${solarTerm.t}（点击展开/收起当日全部热点）`
+        : `节气：${solarTerm.t}`;
+      html += `<span class="holiday-tag holiday-solar"${toggleAttr} title="${escapeHtml(tip)}">${escapeHtml(solarTerm.t)}</span>`;
     }
     return html;
   }
 
-  function renderHotspotStrip(dateKey) {
+  function renderHotspotInlineExpanded(dateKey, stripItems) {
+    return `
+      <div class="hotspot-expanded">
+        <button type="button" class="hotspot-expanded-head" data-toggle-hotspot="${escapeHtml(dateKey)}" aria-expanded="true" title="点击收起热点列表">
+          <span>当日热点 (${stripItems.length})</span>
+          <span class="hotspot-exp-toggle">收起 ▴</span>
+        </button>
+        <div class="hotspot-expanded-list">
+          ${stripItems
+            .map((item) => `
+              <div class="hotspot-inline-row">
+                <span class="hs-mini-pill ${getHotspotTone(item.c)}">${escapeHtml(item.c)}</span>
+                <span class="hotspot-inline-title">${escapeHtml(item.t)}</span>
+              </div>
+            `)
+            .join("")}
+        </div>
+      </div>
+    `;
+  }
+
+  function renderHotspotMonthInner(dateKey) {
     const { stripItems } = getDayHotspots(dateKey);
     if (!stripItems.length) return "";
+    if (state.expandedHotspotDates.has(dateKey)) {
+      return renderHotspotInlineExpanded(dateKey, stripItems);
+    }
     const first = stripItems[0];
     const rest = stripItems.length - 1;
     const tone = getHotspotTone(first.c);
     const previewTip = stripItems.slice(0, 5).map((x) => `[${x.c}] ${x.t}`).join("\n") +
-      (stripItems.length > 5 ? `\n…共 ${stripItems.length} 条（点击查看全部）` : "\n（点击查看当日热点详情）");
+      (stripItems.length > 5 ? `\n…共 ${stripItems.length} 条（点击原地展开全部）` : "\n（点击原地展开全部）");
     return `
-      <button type="button" class="hotspot-strip" data-open-hotspot="${escapeHtml(dateKey)}" title="${escapeHtml(previewTip)}">
+      <button type="button" class="hotspot-strip" data-toggle-hotspot="${escapeHtml(dateKey)}" aria-expanded="false" title="${escapeHtml(previewTip)}">
         <span class="hotspot-strip-main">
           <span class="hotspot-dot ${tone}" aria-hidden="true"></span>
           <span class="hotspot-strip-text">${escapeHtml(first.t)}</span>
@@ -278,19 +306,76 @@
     `;
   }
 
-  function renderHotspotChip(dateKey) {
+  function renderHotspotStrip(dateKey) {
+    const inner = renderHotspotMonthInner(dateKey);
+    if (!inner) return "";
+    return `<div class="hotspot-slot" data-hotspot-slot="${escapeHtml(dateKey)}" data-hotspot-mode="month">${inner}</div>`;
+  }
+
+  function renderHotspotChipButton(dateKey) {
     const { stripItems } = getDayHotspots(dateKey);
     if (!stripItems.length) return "";
+    const isExpanded = state.expandedHotspotDates.has(dateKey);
     const first = stripItems[0];
     const rest = stripItems.length - 1;
     const tone = getHotspotTone(first.c);
     return `
-      <button type="button" class="hotspot-chip" data-open-hotspot="${escapeHtml(dateKey)}" title="查看 ${escapeHtml(dateKey)} 全部热点 (${stripItems.length})">
+      <button type="button" class="hotspot-chip ${isExpanded ? "expanded" : ""}" data-toggle-hotspot="${escapeHtml(dateKey)}" aria-expanded="${isExpanded}" title="${isExpanded ? "点击收起" : `点击展开 ${dateKey} 全部热点 (${stripItems.length})`}">
         <span class="hotspot-dot ${tone}" aria-hidden="true"></span>
-        <span class="hotspot-chip-label">${escapeHtml(first.t)}</span>
-        ${rest > 0 ? `<span style="opacity:0.75;flex-shrink:0;">+${rest}</span>` : ""}
+        <span class="hotspot-chip-label">${isExpanded ? `收起热点 (${stripItems.length}) ▴` : escapeHtml(first.t)}</span>
+        ${!isExpanded && rest > 0 ? `<span style="opacity:0.75;flex-shrink:0;">+${rest}</span>` : ""}
       </button>
     `;
+  }
+
+  function renderHotspotWeekInner(dateKey) {
+    const { stripItems } = getDayHotspots(dateKey);
+    if (!stripItems.length) return "";
+    if (state.expandedHotspotDates.has(dateKey)) {
+      return renderHotspotInlineExpanded(dateKey, stripItems);
+    }
+    return renderHotspotChipButton(dateKey);
+  }
+
+  function renderHotspotWeekSlot(dateKey) {
+    const inner = renderHotspotWeekInner(dateKey);
+    if (!inner) return "";
+    return `<div class="hotspot-slot" data-hotspot-slot="${escapeHtml(dateKey)}" data-hotspot-mode="week" style="margin-top:4px;">${inner}</div>`;
+  }
+
+  function renderHotspotAgendaInner(dateKey) {
+    const { stripItems } = getDayHotspots(dateKey);
+    if (!stripItems.length || !state.expandedHotspotDates.has(dateKey)) return "";
+    return `
+      <div class="hotspot-agenda-panel">
+        ${stripItems
+          .map((item) => `
+            <span class="hotspot-agenda-item">
+              <span class="hs-mini-pill ${getHotspotTone(item.c)}">${escapeHtml(item.c)}</span>
+              <span>${escapeHtml(item.t)}</span>
+            </span>
+          `)
+          .join("")}
+      </div>
+    `;
+  }
+
+  function toggleHotspotDate(dateKey) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return;
+    const { stripItems } = getDayHotspots(dateKey);
+    if (!stripItems.length) return;
+    if (state.expandedHotspotDates.has(dateKey)) state.expandedHotspotDates.delete(dateKey);
+    else state.expandedHotspotDates.add(dateKey);
+
+    document.querySelectorAll(`[data-hotspot-slot="${dateKey}"]`).forEach((el) => {
+      const mode = el.getAttribute("data-hotspot-mode");
+      if (mode === "month") el.innerHTML = renderHotspotMonthInner(dateKey);
+      else if (mode === "week") el.innerHTML = renderHotspotWeekInner(dateKey);
+      else if (mode === "agenda") el.innerHTML = renderHotspotAgendaInner(dateKey);
+    });
+    document.querySelectorAll(`[data-hotspot-chip-slot="${dateKey}"]`).forEach((el) => {
+      el.innerHTML = renderHotspotChipButton(dateKey);
+    });
   }
 
   const state = {
@@ -306,6 +391,7 @@
     hotspotCatCounts: {},
     totalHotspotCount: 0,
     selectedHotspotCats: new Set(),
+    expandedHotspotDates: new Set(),
     view: "month",
     year: new Date().getFullYear(),
     month: new Date().getMonth(),
@@ -522,7 +608,7 @@
 
     if (foot) {
       const days = Object.keys(state.hotspots).length;
-      foot.textContent = `当前默认订阅源涵盖 ${days} 天、共 ${state.totalHotspotCount} 条（重复项已合并）。点击日历中的热点条可展开当日完整详情。`;
+      foot.textContent = `当前默认订阅源涵盖 ${days} 天、共 ${state.totalHotspotCount} 条（重复项已合并）。点击日历中的热点条可原地展开当日全部节日与热点，再次点击收起。`;
     }
   }
 
@@ -884,7 +970,7 @@
                 ${renderHolidayBadges(key)}
               </div>
               <div style="font-weight:400;color:var(--text-muted);font-variant-numeric:tabular-nums;">${d.getMonth() + 1}月${d.getDate()}日</div>
-              ${renderHotspotChip(key) ? `<div style="margin-top:4px;">${renderHotspotChip(key)}</div>` : ""}
+              ${renderHotspotWeekSlot(key)}
             </th>`;
           })
           .join("");
@@ -953,7 +1039,8 @@
           const [y, m, d] = dateStr.split("-").map(Number);
           const dtObj = new Date(y, m - 1, d);
           label = `${dateStr} · ${WEEKDAYS[(dtObj.getDay() + 6) % 7]}`;
-          badgesHtml = `${dateStr === todayKey ? '<span class="today-badge">今天</span>' : ""}${renderHolidayBadges(dateStr)}${renderHotspotChip(dateStr)}`;
+          const chipBtn = renderHotspotChipButton(dateStr);
+          badgesHtml = `${dateStr === todayKey ? '<span class="today-badge">今天</span>' : ""}${renderHolidayBadges(dateStr)}${chipBtn ? `<span data-hotspot-chip-slot="${escapeHtml(dateStr)}">${chipBtn}</span>` : ""}`;
         }
         return `
           <div class="agenda-group" ${dateStr === todayKey ? 'data-is-today="true"' : ""}>
@@ -961,6 +1048,7 @@
               <span style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;">${escapeHtml(label)} ${badgesHtml}</span>
               <span style="font-weight:400;color:var(--text-muted);">${items.length} 场直播</span>
             </div>
+            ${/^\d{4}-\d{2}-\d{2}$/.test(dateStr) ? `<div data-hotspot-slot="${escapeHtml(dateStr)}" data-hotspot-mode="agenda">${renderHotspotAgendaInner(dateStr)}</div>` : ""}
             ${items
               .map((e) => {
                 const idx = getTypeIdx(e.type);
@@ -1043,48 +1131,6 @@
       </div>
       ${e.scheduleNote ? `<div class="detail-item"><div class="detail-k">直播时间表补充原文</div><div class="detail-v" style="font-weight:400;font-size:12.5px;line-height:1.55;">${escapeHtml(e.scheduleNote)}</div></div>` : ""}
     `;
-    document.getElementById("modalBackdrop").classList.add("open");
-  }
-
-  function openHotspotModal(dateKey) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return;
-    const [y, m, d] = dateKey.split("-").map(Number);
-    const dtObj = new Date(y, m - 1, d);
-    const weekday = WEEKDAYS[(dtObj.getDay() + 6) % 7];
-    const { stat, fest } = getDateHolidayInfo(dateKey);
-    const { allItems } = getDayHotspots(dateKey);
-    const rawAll = (state.hotspots && state.hotspots[dateKey]) || [];
-    const hiddenCount = Math.max(0, rawAll.length - allItems.length);
-
-    let badges = `<span class="pill">TopHub 热点日历</span>`;
-    if (stat) {
-      badges += `<span class="pill ${stat.kind === "off" ? "danger" : ""}">${stat.kind === "off" ? `法定放假 · ${escapeHtml(stat.name)}` : "法定调休补班"}</span>`;
-    }
-    const allKeys = new Set(allItems.map((x) => canonicalHotspotKey(x.t)));
-    if (fest && !allKeys.has(canonicalHotspotKey(fest))) {
-      badges += `<span class="pill" style="background:rgba(219,39,119,0.12);color:#be185d;border-color:transparent;">${escapeHtml(fest)}</span>`;
-    }
-
-    document.getElementById("modalBadges").innerHTML = badges;
-    document.getElementById("modalTitle").textContent = `${dateKey} · ${weekday} 热点与节点`;
-
-    if (!allItems.length) {
-      document.getElementById("modalBody").innerHTML = `<div class="empty-state" style="padding:24px 12px;">当日暂无已开启分类的热点记录</div>`;
-    } else {
-      document.getElementById("modalBody").innerHTML = `
-        <div class="hotspot-modal-list">
-          ${allItems
-            .map((item) => `
-              <div class="hotspot-modal-row">
-                <span class="hs-pill ${getHotspotTone(item.c)}">${escapeHtml(item.c)}</span>
-                <div class="hotspot-modal-title">${escapeHtml(item.t)}</div>
-              </div>
-            `)
-            .join("")}
-        </div>
-        ${hiddenCount > 0 ? `<div class="hotspot-modal-note">另有 ${hiddenCount} 条因当前分类筛选已隐藏，可在顶部「热点筛选」中开启</div>` : ""}
-      `;
-    }
     document.getElementById("modalBackdrop").classList.add("open");
   }
 
@@ -1326,6 +1372,7 @@
       state.activePassword = "";
       state.events = [];
       state.hotspots = {};
+      state.expandedHotspotDates.clear();
       state.meta = {};
       closeHotspotPopover();
       showLockScreen("");
@@ -1404,15 +1451,16 @@
         saveHotspotPrefs();
         renderHotspotFilterControl();
       }
+      state.expandedHotspotDates.clear();
       closeHotspotPopover();
       render();
     });
 
     document.addEventListener("click", (e) => {
       if (!e.target.closest("#hotspotFilterWrap")) closeHotspotPopover();
-      const hotspotTarget = e.target.closest("[data-open-hotspot]");
+      const hotspotTarget = e.target.closest("[data-toggle-hotspot]");
       if (hotspotTarget) {
-        openHotspotModal(hotspotTarget.getAttribute("data-open-hotspot"));
+        toggleHotspotDate(hotspotTarget.getAttribute("data-toggle-hotspot"));
         return;
       }
       const target = e.target.closest("[data-open-id]");
