@@ -107,6 +107,29 @@
           <span>仅看冲突 / 异常</span>
         </label>
 
+        <div id="hotspotFilterWrap" class="hotspot-filter-wrap hidden">
+          <button id="hotspotFilterBtn" class="btn btn-filter-pop" type="button" aria-expanded="false" aria-controls="hotspotPopover" title="筛选日历中显示的 TopHub 热点分类">
+            <span class="hotspot-spark" aria-hidden="true">✦</span>
+            <span id="hotspotFilterLabel">热点筛选</span>
+            <span class="caret" aria-hidden="true">▾</span>
+          </button>
+          <div id="hotspotPopover" class="hotspot-popover hidden" role="dialog" aria-label="热点日历分类筛选">
+            <div class="hotspot-pop-head">
+              <div>
+                <div class="hotspot-pop-title">热点日历筛选</div>
+                <div id="hotspotPopSub" class="hotspot-pop-sub">默认同步 TopHub 订阅源（已自动去重合并）</div>
+              </div>
+            </div>
+            <div class="hotspot-pop-actions">
+              <button type="button" class="pop-quick-btn" data-hs-preset="all">全选</button>
+              <button type="button" class="pop-quick-btn" data-hs-preset="festivals">仅节日/节气</button>
+              <button type="button" class="pop-quick-btn" data-hs-preset="none">全部隐藏</button>
+            </div>
+            <div id="hotspotCatGrid" class="hotspot-cat-grid"></div>
+            <div id="hotspotPopFoot" class="hotspot-pop-foot"></div>
+          </div>
+        </div>
+
         <button id="resetBtn" class="btn btn-ghost" type="button">重置</button>
       </div>
 
