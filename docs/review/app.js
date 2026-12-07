@@ -408,23 +408,23 @@
       const bm = BLINE_META[s.business_line] || { label: s.business_line, cls: "" };
       const isAct = s.id === state.activeSessionId;
       const hasMk = (s.mk_watch || 0) > 0 || (s.mk_max_online || 0) > 0;
-      const hasCh = (s.ch_watch || 0) > 0 || (s.ch_max_online || 0) > 0;
+      const hasCh = (s.ch_watch || 0) > 0 || (s.ch_max_online || 0) > 0 || (s.ch_orders || 0) > 0 || Boolean(s.channels_live_id);
       const hasTr = (s.transcript_count || 0) > 0;
       const hasTl = (s.timeline_count || 0) > 0 || (s.order_rows_count || 0) > 0;
       const prodCnt = s.product_count || 0;
       const isNurture = s.business_line === "nurture";
-      const totalOrders = isNurture ? (s.mk_orders || 0) : (s.ch_orders || 0) + (s.mk_orders || 0);
+      const totalOrders = (s.ch_orders || 0) + (s.mk_orders || 0);
       const metricLine =
-        isNurture
+        isNurture && !hasCh
           ? `MK 观 ${s.mk_watch || 0} · 完看 ${esc(s.mk_finish_rate || "-")} · 讨论 ${s.mk_discuss || 0}${totalOrders > 0 ? ` · ${totalOrders}单` : ""}`
           : `视频号 ${s.ch_watch || 0}观/${s.ch_orders || 0}单 · MK ${s.mk_watch || 0}观/${s.mk_orders || 0}单`;
 
       let refundDot = "";
-      if ((!isNurture && s.ch_refund_alert === "red") || s.mk_refund_alert === "red") {
-        const isCh = !isNurture && s.ch_refund_alert === "red";
+      if (s.ch_refund_alert === "red" || s.mk_refund_alert === "red") {
+        const isCh = s.ch_refund_alert === "red";
         refundDot = `<span class="dot danger">🔴 ${isCh ? "视" : "MK"}退${fmtPct(isCh ? s.ch_refund_rate : s.mk_refund_rate)}</span>`;
-      } else if ((!isNurture && s.ch_refund_alert === "yellow") || s.mk_refund_alert === "yellow") {
-        const isCh = !isNurture && s.ch_refund_alert === "yellow";
+      } else if (s.ch_refund_alert === "yellow" || s.mk_refund_alert === "yellow") {
+        const isCh = s.ch_refund_alert === "yellow";
         refundDot = `<span class="dot warn">🟡 ${isCh ? "视" : "MK"}退${fmtPct(isCh ? s.ch_refund_rate : s.mk_refund_rate)}</span>`;
       }
       const tailDot =
@@ -454,7 +454,7 @@
             <span>${metricLine}</span>
           </div>
           <div class="si-dots">
-            ${isNurture ? "" : `<span class="dot ${hasCh ? "on" : ""}">视频号</span>`}
+            ${isNurture && !hasCh ? "" : `<span class="dot ${hasCh ? "on" : ""}">视频号</span>`}
             <span class="dot ${hasMk ? "on" : ""}">MK</span>
             <span class="dot ${prodCnt > 0 ? "prod" : ""}">品(${prodCnt})</span>
             <span class="dot ${hasTr ? "on" : ""}">逐字稿(${s.transcript_count || 0})</span>
@@ -530,16 +530,18 @@
     }
 
     const isNurtureHero = s.business_line === "nurture";
+    const hasChData = (ch.watch_count || 0) > 0 || (ch.max_online || 0) > 0 || (ch.order_count || 0) > 0 || Boolean(s.channels_live_id);
+    const hideChCard = isNurtureHero && !hasChData;
     const mkTwinMatch = String(s.notes || "").match(/\[MK双房合并\][^\n|]*/);
     const mkTwinNote = mkTwinMatch ? mkTwinMatch[0].trim() : "";
     $("heroTags").innerHTML = `
       <span class="tag ${bm.cls}">${bm.label}</span>
       ${hostBadgeHtml(s.host)}
       <span class="tag tag-amber">${modeLabel}</span>
-      ${!isNurtureHero && s.channels_account ? `<span class="tag tag-blue">📺 ${esc(s.channels_account)}</span>` : ""}
+      ${!hideChCard && s.channels_account ? `<span class="tag tag-blue">📺 ${esc(s.channels_account)}</span>` : ""}
       ${s.mk_live_id ? `<span class="tag">MK ID: ${esc(s.mk_live_id)}</span>` : ""}
       ${mkTwinNote ? `<span class="tag tag-green">🔗 MK双房合并</span>` : ""}
-      ${!isNurtureHero && s.channels_live_id ? `<span class="tag">视频号 ID: ${esc(s.channels_live_id)}</span>` : ""}
+      ${!hideChCard && s.channels_live_id ? `<span class="tag">视频号 ID: ${esc(s.channels_live_id)}</span>` : ""}
       ${heroRefundTag}
     `;
     $("heroTitle").textContent = s.title || "-";
@@ -547,8 +549,8 @@
 
     const isNurture = s.business_line === "nurture";
     $("nurtureBanner").classList.toggle("hidden", !isNurture);
-    if ($("chMetricsCard")) $("chMetricsCard").classList.toggle("hidden", isNurture);
-    if ($("mkMetricsCard")) $("mkMetricsCard").style.gridColumn = isNurture ? "1 / -1" : "";
+    if ($("chMetricsCard")) $("chMetricsCard").classList.toggle("hidden", hideChCard);
+    if ($("mkMetricsCard")) $("mkMetricsCard").style.gridColumn = hideChCard ? "1 / -1" : "";
 
     $("chMetricsGrid").innerHTML = [
       statCell("预约人数", ch.reserve_count || 0),
@@ -891,8 +893,7 @@
   function effectiveGmvOf(s) {
     if (Number(s.effective_total_gmv || 0) > 0) return Number(s.effective_total_gmv);
     if (Number(s.total_conv_gmv || 0) > 0) return Number(s.total_conv_gmv);
-    const isN = s.business_line === "nurture";
-    return (isN ? 0 : Number(s.ch_gmv || 0)) + Number(s.mk_direct_gmv || 0) + Number(s.mk_tail_gmv || 0) + Number(s.camp_tail_gmv || 0);
+    return Number(s.ch_gmv || 0) + Number(s.mk_direct_gmv || 0) + Number(s.mk_tail_gmv || 0) + Number(s.camp_tail_gmv || 0);
   }
 
   function renderAnalytics() {
@@ -907,16 +908,15 @@
     let grandGmv = 0, grandTailGmv = 0, grandCampGmv = 0, grandTail = 0, grandCamp = 0;
 
     sessions.forEach((s) => {
-      const isN = s.business_line === "nurture";
-      const watch = isN ? Number(s.mk_watch || 0) : Number(s.mk_watch || 0) + Number(s.ch_watch || 0);
-      const maxOn = isN ? Number(s.mk_max_online || 0) : Math.max(Number(s.mk_max_online || 0), Number(s.ch_max_online || 0));
-      const orders = isN ? Number(s.mk_orders || 0) : Number(s.mk_orders || 0) + Number(s.ch_orders || 0);
+      const watch = Number(s.mk_watch || 0) + Number(s.ch_watch || 0);
+      const maxOn = Math.max(Number(s.mk_max_online || 0), Number(s.ch_max_online || 0));
+      const orders = Number(s.mk_orders || 0) + Number(s.ch_orders || 0);
       const tailO = Number(s.tail_order_count || 0);
       const campO = Number(s.camp_tail_orders || 0);
       const tailG = Number(s.mk_tail_gmv || 0);
       const campG = Number(s.camp_tail_gmv || 0);
       const gmv = effectiveGmvOf(s);
-      const refunds = isN ? Number(s.mk_refunds || 0) : Number(s.mk_refunds || 0) + Number(s.ch_refunds || 0);
+      const refunds = Number(s.mk_refunds || 0) + Number(s.ch_refunds || 0);
       const fin = parsePct(s.mk_finish_rate) || parsePct(s.mk_overall_finish_rate);
       const discuss = Number(s.mk_discuss || 0);
       grandGmv += gmv;
@@ -925,11 +925,11 @@
       grandTail += tailO;
       grandCamp += campO;
 
-      if ((!isN && (s.ch_refund_alert === "red" || s.ch_refund_alert === "yellow")) || s.mk_refund_alert === "red" || s.mk_refund_alert === "yellow") {
+      if (s.ch_refund_alert === "red" || s.ch_refund_alert === "yellow" || s.mk_refund_alert === "red" || s.mk_refund_alert === "yellow") {
         alerts.push({
           id: s.id, date_str: s.date_str, host: normalizeHost(s.host), speaker: s.speaker, title: s.title, business_line: s.business_line,
-          ch_orders: isN ? 0 : s.ch_orders || 0, ch_refunds: isN ? 0 : s.ch_refunds || 0,
-          ch_refund_rate: isN ? 0 : s.ch_refund_rate || 0, ch_refund_alert: isN ? "none" : s.ch_refund_alert,
+          ch_orders: s.ch_orders || 0, ch_refunds: s.ch_refunds || 0,
+          ch_refund_rate: s.ch_refund_rate || 0, ch_refund_alert: s.ch_refund_alert,
           mk_orders: s.mk_orders || 0, mk_refunds: s.mk_refunds || 0,
           mk_refund_rate: s.mk_refund_rate || 0, mk_refund_alert: s.mk_refund_alert,
           refund_reason: s.refund_reason || "", products: s.product_names || s.course_name || "",
@@ -1063,15 +1063,14 @@
     sessions.forEach((s) => {
       const [bk, blbl] = classifyBucket(s);
       if (!buckets[bk]) buckets[bk] = mkB(bk, blbl);
-      const isN = s.business_line === "nurture";
-      const chW = isN ? 0 : Number(s.ch_watch || 0), mkW = Number(s.mk_watch || 0), totW = chW + mkW;
-      const depO = (isN ? 0 : Number(s.ch_orders || 0)) + Number(s.mk_orders || 0);
+      const chW = Number(s.ch_watch || 0), mkW = Number(s.mk_watch || 0), totW = chW + mkW;
+      const depO = Number(s.ch_orders || 0) + Number(s.mk_orders || 0);
       const tailO = Number(s.tail_order_count || 0), tailG = Number(s.mk_tail_gmv || 0);
       const campO = Number(s.camp_tail_orders || 0), campG = Number(s.camp_tail_gmv || 0);
-      const refC = (isN ? 0 : Number(s.ch_refunds || 0)) + Number(s.mk_refunds || 0);
+      const refC = Number(s.ch_refunds || 0) + Number(s.mk_refunds || 0);
       const totG = effectiveGmvOf(s);
       const aired = sessionHasData(s) || totG > 0;
-      const chSec = isN ? 0 : Number(s.ch_avg_watch_sec || 0) || parseDurSec(s.ch_avg_watch);
+      const chSec = Number(s.ch_avg_watch_sec || 0) || parseDurSec(s.ch_avg_watch);
       const mkSec = Number(s.mk_avg_watch_sec || 0) || parseDurSec(s.mk_avg_watch);
       const fin = parsePct(s.mk_finish_rate) || parsePct(s.mk_overall_finish_rate);
 
