@@ -545,10 +545,13 @@ body {
 .holiday-solar {
   background: rgba(16, 185, 129, 0.13);
   color: #047857;
+}
+
+.holiday-solar[data-toggle-hotspot] {
   cursor: pointer;
 }
 
-.holiday-solar:hover {
+.holiday-solar[data-toggle-hotspot]:hover {
   background: rgba(16, 185, 129, 0.22);
 }
 
@@ -800,7 +803,8 @@ body {
   transition: background 0.12s, border-color 0.12s, color 0.12s;
 }
 
-.hotspot-chip:hover {
+.hotspot-chip:hover,
+.hotspot-chip.expanded {
   background: var(--surface-hover);
   border-color: var(--border-strong);
   color: var(--text);
@@ -812,36 +816,95 @@ body {
   white-space: nowrap;
 }
 
-/* Hotspot Detail Modal List */
-.hotspot-modal-list {
+/* Inline expanded hotspot list directly inside day cell / week header / agenda group */
+.hotspot-expanded {
+  border-radius: 7px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-subtle);
+  overflow: hidden;
+}
+
+.hotspot-expanded-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  padding: 4px 7px;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-hover);
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+  transition: color 0.12s, background 0.12s;
+}
+
+.hotspot-expanded-head:hover {
+  color: var(--text);
+}
+
+.hotspot-exp-toggle {
+  font-size: 10px;
+  color: var(--primary);
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.hotspot-expanded-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 5px;
+  padding: 6px 7px;
 }
 
-.hotspot-modal-row {
+.hotspot-inline-row {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
-  padding: 9px 11px;
-  border-radius: 10px;
-  background: var(--surface-subtle);
-  border: 1px solid var(--border);
-}
-
-.hotspot-modal-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text);
-  line-height: 1.45;
-  word-break: break-word;
-}
-
-.hotspot-modal-note {
+  gap: 5px;
   font-size: 11.5px;
-  color: var(--text-muted);
-  text-align: center;
-  padding-top: 2px;
+  line-height: 1.38;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.hs-mini-pill {
+  display: inline-flex;
+  align-items: center;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 0 5px;
+  border-radius: 4px;
+  line-height: 1.55;
+  white-space: nowrap;
+  flex-shrink: 0;
+  margin-top: 0.5px;
+}
+
+.hotspot-inline-title {
+  word-break: break-word;
+  min-width: 0;
+}
+
+/* Agenda inline expanded hotspot bar */
+.hotspot-agenda-panel {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 9px 16px;
+  background: var(--surface-alt);
+  border-top: 1px solid var(--border);
+}
+
+.hotspot-agenda-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--text);
 }
 
 .day-count {
