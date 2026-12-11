@@ -724,16 +724,45 @@
       const W = 800, H = 240, padL = 44, padR = 20, padT = 26, padB = 30;
       const xOf = (t) => padL + ((t - minT) / (maxT - minT)) * (W - padL - padR);
       const yOf = (v) => padT + (1 - v / maxY) * (H - padT - padB);
-      const buildPath = (pts) =>
-        pts
-          .map((p, idx) => {
-            const t = toEpoch(p.studio_full || p.recorded_at);
-            return t ? `${idx === 0 ? "M" : "L"}${xOf(t).toFixed(1)},${yOf(p.online_count || 0).toFixed(1)}` : "";
-          })
-          .filter(Boolean)
+      const buildSeries = (pts) => {
+        const coords = [];
+        for (const p of pts) {
+          const t = toEpoch(p.studio_full || p.recorded_at);
+          if (!t) continue;
+          coords.push({
+            x: xOf(t),
+            y: yOf(p.online_count || 0),
+            v: Number(p.online_count || 0),
+            labelTime: (p.studio_time || (p.recorded_at || "").slice(11, 16) || "").slice(0, 5),
+          });
+        }
+        if (!coords.length) return { line: "", area: "", peak: null };
+        const line = coords
+          .map((c, i) => `${i === 0 ? "M" : "L"}${c.x.toFixed(1)},${c.y.toFixed(1)}`)
           .join(" ");
-      const chPath = buildPath(chPts);
-      const mkPath = buildPath(mkPts);
+        const baseY = (H - padB).toFixed(1);
+        const area =
+          coords.length >= 2
+            ? `${line} L${coords[coords.length - 1].x.toFixed(1)},${baseY} L${coords[0].x.toFixed(1)},${baseY} Z`
+            : "";
+        let peak = coords[0];
+        for (const c of coords) {
+          if (c.v > peak.v) peak = c;
+        }
+        return { line, area, peak: peak && peak.v > 0 ? peak : null };
+      };
+      const chSer = buildSeries(chPts);
+      const mkSer = buildSeries(mkPts);
+      const renderPeakDot = (ser, color, prefix, dyOffset = 0) => {
+        if (!ser || !ser.peak) return "";
+        const c = ser.peak;
+        const anchor = c.x > W - 120 ? "end" : c.x < padL + 80 ? "start" : "middle";
+        const labelY = Math.max(padT + 10, c.y - 8 + dyOffset);
+        return `<circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="3.6" fill="${color}" stroke="#fff" stroke-width="1.5"/>
+          <text x="${c.x.toFixed(1)}" y="${labelY.toFixed(1)}" text-anchor="${anchor}" fill="${color}" font-size="9.5" font-weight="700">${prefix}峰值 ${c.v}人 (${esc(c.labelTime)})</text>`;
+      };
+      const midYVal = Math.round(maxY / 2);
+      const midYPos = yOf(midYVal).toFixed(1);
       const commPins = commEvs
         .map((ev, idx) => {
           const t = toEpoch(ev.studio_full || ev.recorded_at);
@@ -761,14 +790,22 @@
         .join("");
 
       chartEl.innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;background:#f8fafc;border-radius:9px;border:1px solid #e2e8f0;">
+        <line x1="${padL}" y1="${padT}" x2="${W - padR}" y2="${padT}" stroke="#e2e8f0" stroke-dasharray="2,3"/>
+        <line x1="${padL}" y1="${midYPos}" x2="${W - padR}" y2="${midYPos}" stroke="#e2e8f0" stroke-dasharray="2,3"/>
         <line x1="${padL}" y1="${H - padB}" x2="${W - padR}" y2="${H - padB}" stroke="#cbd5e1"/>
         <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${H - padB}" stroke="#cbd5e1"/>
         <text x="6" y="${padT + 8}" fill="#64748b" font-size="10">${maxY}</text>
+        <text x="6" y="${Number(midYPos) + 3}" fill="#94a3b8" font-size="9.5">${midYVal}</text>
         <text x="6" y="${H - padB}" fill="#64748b" font-size="10">0</text>
-        ${xTicks}${commPins}
-        ${chPath ? `<path d="${chPath}" fill="none" stroke="#2563eb" stroke-width="2.2"/>` : ""}
-        ${mkPath ? `<path d="${mkPath}" fill="none" stroke="#059669" stroke-width="2.2"/>` : ""}
+        ${xTicks}
+        ${chSer.area ? `<path d="${chSer.area}" fill="#2563eb" opacity="0.08"/>` : ""}
+        ${mkSer.area ? `<path d="${mkSer.area}" fill="#059669" opacity="0.11"/>` : ""}
+        ${commPins}
+        ${chSer.line ? `<path d="${chSer.line}" fill="none" stroke="#2563eb" stroke-width="2.2" stroke-linejoin="round"/>` : ""}
+        ${mkSer.line ? `<path d="${mkSer.line}" fill="none" stroke="#059669" stroke-width="2.2" stroke-linejoin="round"/>` : ""}
         ${peakPins}
+        ${renderPeakDot(chSer, "#2563eb", "视频号", 0)}
+        ${renderPeakDot(mkSer, "#059669", "MK", chSer.peak && mkSer.peak && Math.abs(chSer.peak.x - mkSer.peak.x) < 90 ? 14 : 0)}
       </svg>`;
     }
 
