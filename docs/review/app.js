@@ -721,7 +721,7 @@
       const minT = Math.min(...allTimes);
       const maxT = Math.max(...allTimes, minT + 60000);
       const maxY = Math.max(10, ...chPts.map((p) => p.online_count || 0), ...mkPts.map((p) => p.online_count || 0));
-      const W = 800, H = 240, padL = 44, padR = 20, padT = 26, padB = 30;
+      const W = 800, H = 256, padL = 44, padR = 20, padT = 42, padB = 30;
       const xOf = (t) => padL + ((t - minT) / (maxT - minT)) * (W - padL - padR);
       const yOf = (v) => padT + (1 - v / maxY) * (H - padT - padB);
       const buildSeries = (pts) => {
@@ -753,13 +753,22 @@
       };
       const chSer = buildSeries(chPts);
       const mkSer = buildSeries(mkPts);
-      const renderPeakDot = (ser, color, prefix, dyOffset = 0) => {
+      const peakHeaderLabels = [];
+      if (chSer.peak) {
+        peakHeaderLabels.push(
+          `<circle cx="${padL + 6}" cy="15" r="3.5" fill="#2563eb"/><text x="${padL + 14}" y="18.5" fill="#1d4ed8" font-size="10.5" font-weight="700">视频号峰值 ${chSer.peak.v}人 (${esc(chSer.peak.labelTime)})</text>`
+        );
+      }
+      if (mkSer.peak) {
+        const mkX = chSer.peak ? padL + 195 : padL + 6;
+        peakHeaderLabels.push(
+          `<circle cx="${mkX}" cy="15" r="3.5" fill="#059669"/><text x="${mkX + 8}" y="18.5" fill="#047857" font-size="10.5" font-weight="700">MK峰值 ${mkSer.peak.v}人 (${esc(mkSer.peak.labelTime)})</text>`
+        );
+      }
+      const renderPeakDot = (ser, color) => {
         if (!ser || !ser.peak) return "";
         const c = ser.peak;
-        const anchor = c.x > W - 120 ? "end" : c.x < padL + 80 ? "start" : "middle";
-        const labelY = Math.max(padT + 10, c.y - 8 + dyOffset);
-        return `<circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="3.6" fill="${color}" stroke="#fff" stroke-width="1.5"/>
-          <text x="${c.x.toFixed(1)}" y="${labelY.toFixed(1)}" text-anchor="${anchor}" fill="${color}" font-size="9.5" font-weight="700">${prefix}峰值 ${c.v}人 (${esc(c.labelTime)})</text>`;
+        return `<circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="4" fill="${color}" stroke="#fff" stroke-width="1.6"/>`;
       };
       const midYVal = Math.round(maxY / 2);
       const midYPos = yOf(midYVal).toFixed(1);
@@ -790,6 +799,7 @@
         .join("");
 
       chartEl.innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;background:#f8fafc;border-radius:9px;border:1px solid #e2e8f0;">
+        ${peakHeaderLabels.join("")}
         <line x1="${padL}" y1="${padT}" x2="${W - padR}" y2="${padT}" stroke="#e2e8f0" stroke-dasharray="2,3"/>
         <line x1="${padL}" y1="${midYPos}" x2="${W - padR}" y2="${midYPos}" stroke="#e2e8f0" stroke-dasharray="2,3"/>
         <line x1="${padL}" y1="${H - padB}" x2="${W - padR}" y2="${H - padB}" stroke="#cbd5e1"/>
@@ -804,8 +814,8 @@
         ${chSer.line ? `<path d="${chSer.line}" fill="none" stroke="#2563eb" stroke-width="2.2" stroke-linejoin="round"/>` : ""}
         ${mkSer.line ? `<path d="${mkSer.line}" fill="none" stroke="#059669" stroke-width="2.2" stroke-linejoin="round"/>` : ""}
         ${peakPins}
-        ${renderPeakDot(chSer, "#2563eb", "视频号", 0)}
-        ${renderPeakDot(mkSer, "#059669", "MK", chSer.peak && mkSer.peak && Math.abs(chSer.peak.x - mkSer.peak.x) < 90 ? 14 : 0)}
+        ${renderPeakDot(chSer, "#2563eb")}
+        ${renderPeakDot(mkSer, "#059669")}
       </svg>`;
     }
 
