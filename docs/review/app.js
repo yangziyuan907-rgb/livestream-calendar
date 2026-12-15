@@ -943,7 +943,6 @@
       };
       $("transcriptList").innerHTML = list.length
         ? list
-            .slice(0, 500)
             .map((x) => `<div class="row-item"><code>${esc((x.wall_time || "").slice(11, 19) || "#" + x.seq)}${x.estimated ? "(估)" : ""}</code> <b>${hi(x.speaker)}</b>：${hi(x.text)}</div>`)
             .join("")
         : `<div class="muted">暂无匹配的逐字稿内容。</div>`;
