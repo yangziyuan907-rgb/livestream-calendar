@@ -213,14 +213,44 @@
     setTimeout(() => $("passwordInput") && $("passwordInput").focus(), 40);
   }
 
+  async function fetchJsonWithRetry(url, fetchOpts = {}, retries = 2) {
+    let lastErr = null;
+    for (let i = 0; i <= retries; i++) {
+      try {
+        const resp = await fetch(url, fetchOpts);
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        return await resp.json();
+      } catch (err) {
+        lastErr = err;
+        if (i < retries) {
+          await new Promise((r) => setTimeout(r, 900 * (i + 1)));
+        }
+      }
+    }
+    throw lastErr || new Error("网络请求失败");
+  }
+
+  async function resolveDataVersionTag(forceFresh = false) {
+    if (!forceFresh && state.dataVersionTag) return state.dataVersionTag;
+    try {
+      const info = await fetchJsonWithRetry(`./data/version.json?t=${Date.now()}`, { cache: "no-store" }, 1);
+      if (info && info.v) {
+        state.dataVersionTag = String(info.v);
+        state.studioSizeKb = Number(info.studio_kb || 0);
+        return state.dataVersionTag;
+      }
+    } catch (_) {}
+    return "";
+  }
+
   async function loadTranscriptsInBackground() {
     if (!state.meta.include_transcripts || state.transcripts || state.transcriptsLoading) return;
     state.transcriptsLoading = true;
     state.transcriptsError = "";
     try {
-      const resp = await fetch(`./data/transcripts.enc.json?t=${Date.now()}`, { cache: "no-store" });
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const env = await resp.json();
+      const vTag = await resolveDataVersionTag(false);
+      const q = vTag ? `?v=${encodeURIComponent(vTag)}` : "";
+      const env = await fetchJsonWithRetry(`./data/transcripts.enc.json${q}`, { cache: "default" }, 2);
       const plain = await decryptEnvelope(env, state.activePassword);
       state.transcripts = plain.transcripts || {};
     } catch (err) {
@@ -265,13 +295,15 @@
   async function bootApp(forceRefetch = false) {
     if (forceRefetch || !state.envelope) {
       $("bootSplash").classList.remove("hidden");
-      $("bootSplashHint").textContent = "拉取 AES-256 加密数据包并在本地浏览器解密...";
+      $("bootSplashHint").textContent = "正在检查最新版本并拉取 AES-256 加密数据包（首次加载约 3–8 秒，之后本地缓存秒开）...";
       try {
-        const resp = await fetch(`./data/studio.enc.json?t=${Date.now()}`, { cache: "no-store" });
-        if (!resp.ok) throw new Error(`无法读取加密数据包 (HTTP ${resp.status})`);
-        state.envelope = await resp.json();
+        const vTag = await resolveDataVersionTag(forceRefetch);
+        const kbNote = state.studioSizeKb ? `（约 ${Math.round(state.studioSizeKb)} KB）` : "";
+        $("bootSplashHint").textContent = `正在下载加密数据包${kbNote}并在本地浏览器解密...`;
+        const q = vTag ? `?v=${encodeURIComponent(vTag)}` : forceRefetch ? `?t=${Date.now()}` : "";
+        state.envelope = await fetchJsonWithRetry(`./data/studio.enc.json${q}`, { cache: "default" }, 2);
       } catch (err) {
-        showLockScreen("加载数据包失败：" + String(err.message || err));
+        showLockScreen("加载数据包失败（GitHub Pages 国内网络偶发波动，请刷新重试）：" + String(err.message || err));
         return;
       }
     }
