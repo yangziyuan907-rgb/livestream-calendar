@@ -1,12 +1,10 @@
 /* Read-Only AES-256-GCM Encrypted Livestream Review Viewer
- * Matches livestream-calendar's exact Web Crypto PBKDF2-SHA256 + AES-256-GCM + gzip decryption
- * and shares remember-password SSO seamlessly when hosted on the same GitHub Pages origin!
+ * Uses Web Crypto PBKDF2-SHA256 + AES-256-GCM + gzip decryption with an independent password.
  */
 (() => {
   "use strict";
 
   const PASS_KEY = "livestream_review_pass_v1";
-  const CAL_PASS_KEY = "livestream_cal_pass_v1"; // Shared calendar password key on same origin!
   const MANUAL_LOCK_KEY = "livestream_review_manual_lock";
 
   const BLINE_META = {
@@ -309,24 +307,14 @@
     }
 
     const manualLocked = localStorage.getItem(MANUAL_LOCK_KEY) === "1";
-    const candidates = [];
-    if (!manualLocked) {
-      const ownPwd = localStorage.getItem(PASS_KEY);
-      const calPwd = localStorage.getItem(CAL_PASS_KEY);
-      if (ownPwd) candidates.push({ pwd: ownPwd, src: "own" });
-      if (calPwd && calPwd !== ownPwd) candidates.push({ pwd: calPwd, src: "calendar" });
-    }
-
-    for (const c of candidates) {
+    const ownPwd = !manualLocked ? localStorage.getItem(PASS_KEY) : "";
+    if (ownPwd) {
       try {
-        const data = await decryptEnvelope(state.envelope, c.pwd);
-        if (c.src === "calendar") {
-          localStorage.setItem(PASS_KEY, c.pwd);
-        }
-        enterDashboard(data, c.pwd);
+        const data = await decryptEnvelope(state.envelope, ownPwd);
+        enterDashboard(data, ownPwd);
         return;
       } catch (_) {
-        if (c.src === "own") localStorage.removeItem(PASS_KEY);
+        localStorage.removeItem(PASS_KEY);
       }
     }
     showLockScreen("");
