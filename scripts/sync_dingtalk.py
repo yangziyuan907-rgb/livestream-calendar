@@ -43,6 +43,7 @@ DEFAULT_SHEET_ID = "AEFsFrm"
 DEFAULT_PRO_WORKBOOK_ID = "EpGBa2Lm8azZ5n4nFwmY4KDkWgN7R35y"   # 专业课直播汇总表
 DEFAULT_GRID_WORKBOOK_ID = "2Amq4vjg89gjdp9pSmqQqAv5V3kdP0wQ"  # 咨询师之家直播时间表（新版）
 DEFAULT_SUPPLEMENT_START_DATE = "2026-11-01"                    # 补充表补录起始日期（涵盖 2026年11月 及之后）
+DEFAULT_GRID_CUTOFF_DATE = "2027-01-01"                         # 补充表2（咨询师之家直播时间表）2027年1月及以后不再参考
 DEFAULT_TOPHUB_ICS_URL = (
     "https://tophub.today/calendar/webcal/"
     "MDBkYjZyYlFxd2F2MVc2MFdjMVFpR1BTSmxjVlJuTDNpdFNjTC9zNGp6YTdJVnRWbGw4Z0Yvd0NxSFAyRXR1QmpPWG5NeWYzN0tGNmk2VzRwQ0U=.ics"
@@ -1155,11 +1156,16 @@ def merge_supplements(
     pro_rows: List[Dict[str, Any]],
     grid_rows: List[Dict[str, Any]],
     supplement_start_date: str = DEFAULT_SUPPLEMENT_START_DATE,
+    grid_end_before_date: str = DEFAULT_GRID_CUTOFF_DATE,
 ) -> Tuple[int, int, int]:
     """Enrich main-table events AND backfill missing sessions (>= supplement_start_date) from the 2 workbooks.
 
+    Grid supplement rows on or after `grid_end_before_date` (default 2027-01-01) are ignored.
     Returns: (enriched_from_pro, enriched_from_grid, backfilled_events)
     """
+    if grid_end_before_date:
+        grid_rows = [r for r in grid_rows if not r.get("date") or r["date"] < grid_end_before_date]
+
     pro_by_date: Dict[str, List[Tuple[int, Dict[str, Any]]]] = {}
     for idx, r in enumerate(pro_rows):
         pro_by_date.setdefault(r["date"], []).append((idx, r))
@@ -1357,6 +1363,7 @@ def fetch_supplementary_workbooks(
     operator_id: str,
     pro_workbook_id: str,
     grid_workbook_id: str,
+    grid_end_before_date: str = DEFAULT_GRID_CUTOFF_DATE,
 ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
     """Fetch and parse both supplementary DingTalk online spreadsheets safely."""
     pro_rows: List[Dict[str, Any]] = []
@@ -1386,18 +1393,24 @@ def fetch_supplementary_workbooks(
     if grid_workbook_id:
         try:
             sheets = fetch_workbook_sheets(access_token, grid_workbook_id, operator_id)
+            cutoff_year = int(grid_end_before_date[:4]) if re.match(r"^\d{4}", grid_end_before_date or "") else None
             # SECURITY: strictly whitelist ONLY `YYYY年直播时间` tabs (never read 直播账号会议室!)
             for s in sheets:
                 sname = str(s.get("name") or "").strip()
                 m_yr = re.fullmatch(r"(202[6-9]|203\d)年直播时间", sname)
                 if not m_yr:
                     continue
-                sid = str(s.get("id") or sname)
                 yr = int(m_yr.group(1))
+                if cutoff_year is not None and yr >= cutoff_year:
+                    continue
+                sid = str(s.get("id") or sname)
                 grid = fetch_workbook_sheet_grid(access_token, grid_workbook_id, sid, operator_id, max_cols=8)
                 parsed = parse_weekly_calendar_grid(grid, sheet_year=yr)
+                if grid_end_before_date:
+                    parsed = [r for r in parsed if r.get("date") and r["date"] < grid_end_before_date]
                 grid_rows.extend(parsed)
-            print(f"[info] 补充表2（咨询师之家直播时间表）读取成功：解析 {len(grid_rows)} 条时间表记录")
+            cutoff_note = f"（仅参考 < {grid_end_before_date}）" if grid_end_before_date else ""
+            print(f"[info] 补充表2（咨询师之家直播时间表）读取成功：解析 {len(grid_rows)} 条时间表记录{cutoff_note}")
         except Exception as exc:
             print(f"[warn] 读取补充表2（咨询师之家直播时间表）失败，将跳过补充: {exc}", file=sys.stderr)
 
@@ -2193,6 +2206,7 @@ def main() -> int:
 
     pro_rows: List[Dict[str, Any]] = []
     grid_rows: List[Dict[str, Any]] = []
+    grid_end_before = os.getenv("GRID_END_BEFORE_DATE", DEFAULT_GRID_CUTOFF_DATE).strip()
 
     if use_api:
         print(f"[info] 正在连接钉钉 AI 表格 API (baseId={base_id}, sheetId={sheet_id})...")
@@ -2207,7 +2221,11 @@ def main() -> int:
         source_mode = "dingtalk-api"
         print(f"[info] 成功从钉钉拉取 {len(raw_rows)} 条原始记录")
         pro_rows, grid_rows = fetch_supplementary_workbooks(
-            token, operator_id, pro_workbook_id, grid_workbook_id
+            token,
+            operator_id,
+            pro_workbook_id,
+            grid_workbook_id,
+            grid_end_before_date=grid_end_before,
         )
     else:
         csv_path = args.csv if args.csv else (repo_root / "data" / "schedule.csv")
@@ -2225,7 +2243,11 @@ def main() -> int:
     supplement_start = os.getenv("SUPPLEMENT_START_DATE", DEFAULT_SUPPLEMENT_START_DATE).strip()
     if pro_rows or grid_rows:
         n_pro, n_grid, n_added = merge_supplements(
-            events, pro_rows, grid_rows, supplement_start_date=supplement_start
+            events,
+            pro_rows,
+            grid_rows,
+            supplement_start_date=supplement_start,
+            grid_end_before_date=grid_end_before,
         )
         print(
             f"[info] 三表合并完成：从「专业课直播汇总表」补充 {n_pro} 场，"
